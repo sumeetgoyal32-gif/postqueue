@@ -6,6 +6,8 @@ import { DatabaseSync } from 'node:sqlite';
 import worker from '../src/index.js';
 import { tick, mediaUrl } from '../src/publisher.js';
 import { nextSlots } from '../src/slots.js';
+import { busyDays, nextFreeDay, review, tidy, dayKey } from '../public/insights.js';
+import { allowedDays, checkVideo } from '../public/strategy.js';
 
 function d1() {
   const db = new DatabaseSync(':memory:');
@@ -237,4 +239,61 @@ test('analytics: stats are read per account and survive a re-sync', async () => 
   assert.equal(rows.length, 1);
   assert.deepEqual([rows[0].views, rows[0].likes, rows[0].comments], [900, 40, 3]);
   assert.equal(rows[0].url, 'https://www.youtube.com/shorts/old1');
+});
+
+test('posts scheduled elsewhere show up, hold their time and are never published', async () => {
+  const at = Date.now() + 30 * HOUR;
+  await jsonReq('/api/posts/external', { method: 'POST', body: { channelId: 2, publishAt: at, title: 'From the app' } });
+  env.DB.raw.prepare("INSERT INTO history (channel_id, external_id, at, views, scheduled, title) VALUES (1,'studio1',?,NULL,1,'From Studio')").run(at);
+  const state = await jsonReq('/api/state');
+  assert.ok(state.posts.some((p) => p.status === 'external' && p.title === 'From the app'));
+  assert.ok(state.posts.some((p) => p.status === 'handed' && p.title === 'From Studio'));
+  const before = calls.length;
+  await tick(env, at + 1000);
+  assert.equal(env.DB.raw.prepare("SELECT status FROM posts WHERE title='From the app'").get().status, 'cancelled');
+  assert.ok(!calls.slice(before).some((c) => c.url.endsWith('/media_publish') && String(c.init.body).includes('From the app')));
+});
+
+test('calendar finds the first day with nothing on it', () => {
+  const now = new Date(2026, 11, 8, 10).getTime();
+  const at = (d) => new Date(2026, 11, d, 19).getTime();
+  const days = busyDays(1, [{ channel_id: 1, publish_at: at(9), status: 'scheduled' }, { channel_id: 1, publish_at: at(10), status: 'failed' }], [{ channel_id: 1, at: at(8) }, { channel_id: 2, at: at(10) }]);
+  assert.equal(dayKey(nextFreeDay(days, now)), dayKey(at(10)));
+});
+
+test('manager ranks posts and times, and learns from likes without views', () => {
+  const now = new Date(2026, 11, 28).getTime();
+  const rows = [...Array(10)].map((_, i) => ({ at: new Date(2026, 11, i + 1, i < 5 ? 19 : 10).getTime(), views: null, likes: i < 5 ? 100 : 10, comments: 0, title: 't' + i }));
+  const r = review(rows, now);
+  assert.equal(r.measure, 'likes and comments');
+  assert.equal(r.times[0].name, 'Evening');
+  assert.ok(r.winners.length === 0 || r.winners[0].score === 100);
+  const [slot] = nextSlots({ count: 1, perDay: 1, taken: [], history: rows.map((x) => ({ ...x, at: x.at })), offsetMin: 330, now });
+  assert.ok(slot.at > now);
+});
+
+test('captions are cleaned of dashes, stars and extra hashtags', () => {
+  assert.equal(tidy('**Look** — here #a #b #c #d #e #f'), 'Look, here #a #b #c #d #e');
+});
+
+test('weekly plans only use their weekdays', () => {
+  const now = Date.UTC(2026, 11, 8, 0, 0);
+  for (const platform of ['instagram', 'youtube']) {
+    const slots = nextSlots({ count: 10, perDay: 3 / 7, taken: [], history: [], offsetMin: 330, now, platform });
+    const used = slots.map((s) => new Date(s.at + 330 * 60000).getUTCDay());
+    assert.ok(used.every((d) => allowedDays(3 / 7, platform).includes(d)), platform + used);
+    assert.equal(new Set(slots.map((s) => Math.floor((s.at + 330 * 60000) / 86400000))).size, 10);
+  }
+  assert.equal(allowedDays(0.5, 'youtube'), null);
+  assert.equal(checkVideo({ seconds: 200, width: 1920, height: 1080 }, []).length, 2);
+});
+
+test('a trial reel is sent to Instagram as one', async () => {
+  const at = Date.now() + HOUR;
+  const key = await queueReel(Date.now() + 20 * 24 * HOUR);
+  await jsonReq('/api/instagram/schedule', { method: 'POST', body: { channelId: 2, key, caption: 'Trial', publishAt: at, trial: true } });
+  const before = calls.length;
+  await tick(env, at - 60000);
+  const sent = calls.slice(before).filter((c) => c.url.endsWith('/123/media')).map((c) => String(c.init.body));
+  assert.ok(sent.some((b) => b.includes('trial_params')));
 });

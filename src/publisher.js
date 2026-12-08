@@ -40,7 +40,9 @@ async function step(env, post, now) {
     if (!(await claim(env, post.id, 'scheduled', 'preparing'))) return;
     try {
       const url = await mediaUrl(env, origin, post.media_key);
-      const id = facebook ? await fb.createReel(env, channel, url) : await ig.createReel(env, channel, url, post.caption);
+      await ensureTrials(env);
+      const trial = !!(await env.DB.prepare('SELECT post_id FROM trials WHERE post_id=?').bind(post.id).first());
+      const id = facebook ? await fb.createReel(env, channel, url) : await ig.createReel(env, channel, url, post.caption, trial);
       await set(env, post.id, { status: 'processing', container_id: id, attempts: 0, error: null });
     } catch (e) {
       const attempts = post.attempts + 1;
@@ -119,6 +121,8 @@ export const ensureMetrics = (env) => env.DB.prepare(
   'CREATE TABLE IF NOT EXISTS metrics (channel_id INTEGER NOT NULL, external_id TEXT NOT NULL, likes INTEGER, comments INTEGER, url TEXT, PRIMARY KEY (channel_id, external_id))'
 ).run();
 
+export const ensureTrials = (env) => env.DB.prepare('CREATE TABLE IF NOT EXISTS trials (post_id INTEGER PRIMARY KEY)').run();
+
 export async function syncChannel(env, channel) {
   await ensureMetrics(env);
   const rows = await { youtube: yt, instagram: ig, facebook: fb }[channel.platform].history(env, channel);
@@ -131,7 +135,7 @@ export async function syncChannel(env, channel) {
     stmts.push(env.DB.prepare('INSERT OR REPLACE INTO metrics (channel_id, external_id, likes, comments, url) VALUES (?,?,?,?,?)')
       .bind(channel.id, r.id, r.likes ?? null, r.comments ?? null, r.url ?? null));
   }
-  stmts.push(env.DB.prepare('UPDATE channels SET synced_at=?, error=NULL WHERE id=?').bind(Date.now(), channel.id));
+  stmts.push(env.DB.prepare('UPDATE channels SET synced_at=?, error=? WHERE id=?').bind(Date.now(), rows.warning || null, channel.id));
   await env.DB.batch(stmts);
   return rows.length;
 }
@@ -141,6 +145,8 @@ export async function tick(env, now = Date.now()) {
   await env.DB.prepare("UPDATE posts SET status='check', error='Interrupted while publishing' WHERE status='publishing' AND updated_at<?").bind(now - 10 * MIN).run();
   await env.DB.prepare("UPDATE posts SET status='scheduled' WHERE status='preparing' AND updated_at<?").bind(now - 10 * MIN).run();
   await env.DB.prepare("UPDATE posts SET status='published' WHERE status='handed' AND publish_at<?").bind(now).run(); // YouTube publishes these itself
+  // once its time passes, the real post is read from the account and the marker is dropped
+  await env.DB.prepare("UPDATE posts SET status='cancelled' WHERE status='external' AND publish_at<?").bind(now).run();
 
   const { results } = await env.DB.prepare(
     `SELECT * FROM posts WHERE status IN ('processing','finishing') OR (status='scheduled' AND publish_at<=?) ORDER BY publish_at LIMIT 6`

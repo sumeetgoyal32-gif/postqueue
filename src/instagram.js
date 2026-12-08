@@ -53,8 +53,10 @@ export async function connect(env, { token, brandId, username, accountId }) {
 
 const tokenOf = async (env, channel) => (await decrypt(env, channel.tokens)).access;
 
-export async function createReel(env, channel, videoUrl, caption) {
-  const r = await post(env, await tokenOf(env, channel), `${channel.external_id}/media`, { media_type: 'REELS', video_url: videoUrl, caption });
+export async function createReel(env, channel, videoUrl, caption, trial = false) {
+  // a trial reel goes to non-followers first; Instagram shares it with everyone if it does well
+  const extra = trial ? { trial_params: JSON.stringify({ graduation_strategy: 'SS_PERFORMANCE' }) } : {};
+  const r = await post(env, await tokenOf(env, channel), `${channel.external_id}/media`, { media_type: 'REELS', video_url: videoUrl, caption, ...extra });
   return r.id;
 }
 
@@ -69,13 +71,16 @@ export async function publish(env, channel, containerId) {
 export async function history(env, channel) {
   const token = await tokenOf(env, channel);
   const media = await get(env, token, `${channel.external_id}/media`, { fields: 'id,caption,media_type,timestamp,like_count,comments_count,permalink', limit: '25' });
-  return Promise.all((media.data || []).map(async (m) => {
+  let refused = null;
+  const rows = await Promise.all((media.data || []).map(async (m) => {
     let views = null;
     if (m.media_type === 'VIDEO') {
-      const ins = await get(env, token, `${m.id}/insights`, { metric: 'views' }).catch(() => null);
+      const ins = await get(env, token, `${m.id}/insights`, { metric: 'views' }).catch((e) => { refused = e.message; return null; });
       views = ins?.data?.[0]?.values?.[0]?.value ?? null;
     }
     return { id: m.id, at: Date.parse(m.timestamp), views, scheduled: 0, title: (m.caption || '').slice(0, 80),
       likes: m.like_count ?? null, comments: m.comments_count ?? null, url: m.permalink || null };
   }));
+  if (refused && rows.every((r) => r.views == null)) rows.warning = `Views not allowed by Meta (${refused})`;
+  return rows;
 }

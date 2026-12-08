@@ -18,6 +18,10 @@ Drop your videos. AI writes the captions. Your channel history suggests when to 
 
 </div>
 
+## Posting strategy
+
+Weekly posting plans, caption rules, trial reels and file checks follow [the playbook](docs/PLAYBOOK.md).
+
 ## ✨ Features
 
 | | |
@@ -25,6 +29,9 @@ Drop your videos. AI writes the captions. Your channel history suggests when to 
 | 🎬 **Watches your video, writes the caption** | Google Gemini looks at the video and drafts titles, descriptions and captions for you to edit. |
 | 📈 **Reads your channel, suggests when to post** | Learns from your past posts and their views, then proposes the date and time for each video. |
 | 📊 **One control panel** | The week ahead, plus views, likes, comments and top posts across your accounts, filtered by brand or account. |
+| 🗓️ **Month calendar** | See every scheduled and published video, and the next free day for each account. Warns before doubling up on a day. |
+| 🧠 **Manager** | Which videos did well or poorly, the best times and days, and a written review of what to make next. |
+| ⚡ **Do it for me** | Drop videos, pick accounts, one click: captions, free days, scheduled. |
 | 📦 **Bulk scheduling** | Drop several videos, pick accounts for each, schedule them all in one click. |
 | 🔁 **One video, many accounts** | Send the same video to YouTube and Instagram, with captions written per account. Facebook Page posting is in beta: not yet tested against a real Page. |
 | 🗂️ **Brands** | Keep each brand's accounts and writing tone separate. |
@@ -142,9 +149,10 @@ Use a long, unique password: anyone who knows your app address can reach the sig
 2. Register at https://developers.facebook.com/async/registration (while logged in to Facebook).
 3. https://developers.facebook.com/apps/creation/: app `PostQueue`, use case
    **Manage messaging & content on Instagram**, with a business portfolio (free).
-4. **Permissions and features**: add `instagram_basic`, `instagram_content_publish`,
-   and `instagram_manage_insights` if offered (without it, Instagram views are not read).
-5. **API setup with Unified login**: create a configuration with those permissions; token expiry **never**.
+4. **Permissions and features**: add `instagram_basic`, `instagram_content_publish` and
+   `instagram_manage_insights` (needed for Instagram views).
+5. **API setup with Unified login**: create a configuration and tick all of those permissions in it
+   (the configuration decides what the token can do); token expiry **never**.
 6. **Generate access tokens**: **Add account** (Instagram Tester). Accept the invite at
    https://www.instagram.com/accounts/manage_access/ under **Tester invites**.
 7. **Generate token** and copy it immediately.
@@ -180,7 +188,8 @@ Check both posts from a different account.
 
 ## Daily use
 1. **Upload:** drop videos, tick accounts, add a one-line note if useful.
-2. **Write captions and pick times**, edit anything, **Schedule all**. Keep the tab open until uploads finish.
+2. **Do it for me** schedules straight away. **Preview first** lets you edit, then **Schedule all**.
+   Keep the tab open until uploads finish.
 3. **Queue:** see when each account runs out of videos.
 4. **Home:** the week ahead and how your posts did.
 5. New app to promote: **Channels**, **Add a brand**.
@@ -191,7 +200,7 @@ Check both posts from a different account.
 - Videos up to 14 MB are sent whole to the AI; larger ones send 6 still frames with no sound.
 - Timing is a general guess until an account has about a dozen posts older than 2 days.
 - Edit or delete a scheduled YouTube video in YouTube Studio.
-- Reels scheduled inside the Instagram app are not visible to this tool.
+- Meta does not share posts scheduled inside the Instagram app. Add their times by hand in **Queue**.
 - Facebook Reels must be 3 to 90 seconds. Their times follow Instagram; Facebook views are not read.
 - Reels: MP4 or MOV, under 300 MB. Files are deleted from storage after posting.
 - A Reel marked "Check the app before retrying" may already be live. Look first.

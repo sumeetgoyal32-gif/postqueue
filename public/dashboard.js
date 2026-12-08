@@ -14,6 +14,7 @@ const startOfDay = (t) => new Date(t).setHours(0, 0, 0, 0);
 export async function loadDashboard(helpers) {
   ui = helpers;
   rows = await ui.api('analytics');
+  ui.onRows(rows);
   draw();
   // first visit after an update: old rows have no likes yet, so read them once
   if (!view.fetched && ui.state().channels.length && !rows.some((r) => r.likes != null || r.url)) refresh();
@@ -32,6 +33,7 @@ async function refresh() {
   view.busy = '';
   if (failed.length) ui.toast(failed.join(' | '));
   rows = await ui.api('analytics');
+  ui.onRows(rows);
   draw();
 }
 

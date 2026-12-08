@@ -1,7 +1,7 @@
 import * as yt from './youtube.js';
 import * as ig from './instagram.js';
 import * as fb from './facebook.js';
-import { tick, syncChannel, releaseMedia, ensureMetrics } from './publisher.js';
+import { tick, syncChannel, releaseMedia, ensureMetrics, ensureTrials } from './publisher.js';
 import { nextSlots } from './slots.js';
 import { json, HttpError, sign, safeEqual, seal, unseal } from './util.js';
 
@@ -24,7 +24,9 @@ const checkTime = (t) => {
 // everything already published or queued on a channel, without counting a video twice
 async function timeline(env, channelId) {
   const posts = await all(env.DB.prepare("SELECT publish_at AS at, external_id FROM posts WHERE channel_id=? AND status NOT IN ('failed','cancelled','uploading')").bind(channelId));
-  const history = await all(env.DB.prepare('SELECT external_id, at, views, scheduled FROM history WHERE channel_id=?').bind(channelId));
+  await ensureMetrics(env);
+  const history = await all(env.DB.prepare(`SELECT h.external_id, h.at, h.views, h.scheduled, m.likes, m.comments FROM history h
+    LEFT JOIN metrics m ON m.channel_id=h.channel_id AND m.external_id=h.external_id WHERE h.channel_id=?`).bind(channelId));
   const ours = new Set(posts.map((p) => p.external_id).filter(Boolean));
   return { history, taken: [...posts.map((p) => p.at), ...history.filter((h) => !ours.has(h.external_id)).map((h) => h.at)] };
 }
@@ -43,6 +45,11 @@ async function state(env) {
     c.runs_out = future.length ? Math.max(...future) : null;
     c.past = history.filter((h) => !h.scheduled).length;
   }
+  // videos scheduled directly in YouTube are read from the channel, so show them with the rest
+  const studio = await all(env.DB.prepare(`SELECT channel_id, external_id, title, at AS publish_at FROM history
+    WHERE scheduled=1 AND at > ? AND external_id NOT IN (SELECT external_id FROM posts WHERE external_id IS NOT NULL)`).bind(Date.now()));
+  posts.push(...studio.map((s) => ({ ...s, id: null, status: 'handed' })));
+  posts.sort((a, b) => a.publish_at - b.publish_at);
   return { brands, channels, posts };
 }
 
@@ -65,7 +72,7 @@ async function suggest(env, items, held = []) {
     }
     const { taken, history } = await timeline(env, channel.id);
     taken.push(...held.filter((h) => h.channelId === channel.id).map((h) => h.at)); // planned on screen, not yet uploaded
-    const slots = nextSlots({ count: keys.length, perDay: channel.per_day, taken, history, offsetMin: offset, now: Date.now() });
+    const slots = nextSlots({ count: keys.length, perDay: channel.per_day, taken, history, offsetMin: offset, now: Date.now(), platform: channel.platform });
     slots.forEach((s, i) => out.push({ key: keys[i], channelId: channel.id, platform: channel.platform, brandId: channel.brand_id, publishAt: s.at, reason: s.reason }));
   }
   return out;
@@ -95,7 +102,7 @@ async function api(req, env, url) {
   if (path === 'analytics') {
     await ensureMetrics(env);
     return json(await all(env.DB.prepare(
-      `SELECT h.channel_id, h.at, h.title, h.views, m.likes, m.comments, m.url FROM history h
+      `SELECT h.channel_id, h.external_id, h.at, h.title, h.views, m.likes, m.comments, m.url FROM history h
        LEFT JOIN metrics m ON m.channel_id=h.channel_id AND m.external_id=h.external_id
        WHERE h.scheduled=0 ORDER BY h.at DESC LIMIT 1000`)));
   }
@@ -160,8 +167,12 @@ async function api(req, env, url) {
     checkTime(v.publishAt);
     if (!(await env.MEDIA.head(v.key))) throw new HttpError(400, 'Video upload not found');
     const caption = String(v.caption || '').slice(0, 2200);
-    await env.DB.prepare("INSERT INTO posts (channel_id, file_name, title, caption, publish_at, status, media_key, updated_at) VALUES (?,?,?,?,?,'scheduled',?,?)")
+    const row = await env.DB.prepare("INSERT INTO posts (channel_id, file_name, title, caption, publish_at, status, media_key, updated_at) VALUES (?,?,?,?,?,'scheduled',?,?)")
       .bind(channel.id, String(v.fileName || ''), caption.split('\n')[0].slice(0, 100), caption, v.publishAt, v.key, Date.now()).run();
+    if (v.trial && channel.platform === 'instagram') {
+      await ensureTrials(env);
+      await env.DB.prepare('INSERT OR REPLACE INTO trials (post_id) VALUES (?)').bind(row.meta.last_row_id).run();
+    }
     return json({ ok: true });
   }
 
@@ -170,6 +181,16 @@ async function api(req, env, url) {
   }
   if (path === 'facebook/connect' && method === 'POST') {
     return json(await fb.connect(env, await req.json()));
+  }
+
+  // a marker for something scheduled inside another app; PostQueue never publishes it
+  if (path === 'posts/external' && method === 'POST') {
+    const v = await req.json();
+    const channel = await channelById(env, v.channelId);
+    if (!(v.publishAt > Date.now())) throw new HttpError(400, 'Pick a time in the future');
+    await env.DB.prepare("INSERT INTO posts (channel_id, title, publish_at, status, updated_at) VALUES (?,?,?,'external',?)")
+      .bind(channel.id, String(v.title || '').trim().slice(0, 100) || 'Scheduled elsewhere', v.publishAt, Date.now()).run();
+    return json({ ok: true });
   }
 
   let m;
