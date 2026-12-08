@@ -1,17 +1,62 @@
-# PostQueue
+<div align="center">
 
-A private, own-use scheduler for YouTube Shorts and Instagram Reels, hosted on Cloudflare's free tier.
-Drop videos, tick accounts, get captions and suggested times, click **Schedule all**.
+# 📅 PostQueue
 
-![PostQueue queue screen with sample data](docs/screenshot.png)
+### Free, open-source scheduler for YouTube Shorts and Instagram Reels
 
-Each person runs their own copy with their own Cloudflare, Google and Meta accounts. Nothing is shared
-between copies. This is a personal project, not affiliated with YouTube, Instagram or Cloudflare;
-you are responsible for following each platform's rules.
+Drop your videos. AI writes the captions. Your channel history suggests when to post.
 
-- YouTube: the browser uploads straight to YouTube with a publish time.
-- Instagram: the video waits in Cloudflare R2 and a job that runs every minute publishes it.
-- Captions: Google Gemini. Timing: general guesses at first, then each account's own results.
+[![License: MIT](https://img.shields.io/badge/License-MIT-6366f1.svg)](LICENSE)
+![Open source](https://img.shields.io/badge/Open%20source-yes-22c55e.svg)
+![Free to use](https://img.shields.io/badge/Free%20to%20use-no%20subscription-8b5cf6.svg)
+![Cloudflare Workers](https://img.shields.io/badge/Runs%20on-Cloudflare%20Workers-f38020.svg)
+![PRs welcome](https://img.shields.io/badge/PRs-welcome-0ea5e9.svg)
+
+[Features](#-features) · [How it works](#-how-it-works) · [Setup](#setup-windows-once) · [Limits](#limits)
+
+<img src="docs/screenshot.png" alt="PostQueue queue screen with sample data" width="820">
+
+</div>
+
+## ✨ Features
+
+| | |
+|---|---|
+| 🎬 **Watches your video, writes the caption** | Google Gemini looks at the video and drafts titles, descriptions and captions for you to edit. |
+| 📈 **Reads your channel, suggests when to post** | Learns from your past posts and their views, then proposes the date and time for each video. |
+| 📦 **Bulk scheduling** | Drop several videos, pick accounts for each, schedule them all in one click. |
+| 🔁 **One video, many accounts** | Send the same video to YouTube and Instagram, with captions written per account. |
+| 🗂️ **Brands** | Keep each brand's accounts and writing tone separate. |
+| ⏳ **Runway view** | See how many videos each account has queued and when it runs out. |
+| 🔌 **Official APIs only** | No password sharing, no browser bots. |
+| 🔒 **Your own copy** | Runs in your own Cloudflare account. Account tokens are stored encrypted. |
+
+## 🆓 Free and open source
+
+MIT licensed: use it, change it, share it. There is no subscription and no paid plan.
+It is built to fit the free tiers of Cloudflare, the YouTube API and Gemini, each of which has its own limits
+(Cloudflare may ask for a card to switch on file storage).
+
+## ⚙️ How it works
+
+```mermaid
+flowchart LR
+    A[Drop videos] --> B[AI drafts captions]
+    B --> C[Suggested times]
+    C --> D[Schedule all]
+    D --> E[YouTube publishes at the set time]
+    D --> F[PostQueue publishes the Reel at the set time]
+```
+
+<details>
+<summary><b>See the upload screen</b></summary>
+<br>
+<img src="docs/upload.png" alt="PostQueue upload screen with a sample video" width="820">
+</details>
+
+> Each person runs their own copy with their own Cloudflare, Google and Meta accounts. Nothing is shared
+> between copies. This is a personal project, not affiliated with YouTube, Instagram, Meta, Google or Cloudflare.
+> You are responsible for following each platform's rules. No tool can guarantee views or account safety.
 
 **Never put keys, tokens or passwords in this repository or in a chat.** They go only into
 `npx wrangler secret put ...` prompts, or into the PostQueue app itself (Instagram tokens).
@@ -115,9 +160,13 @@ Check both posts from a different account.
 - Timing is a general guess until an account has about a dozen posts older than 2 days.
 - Edit or delete a scheduled YouTube video in YouTube Studio.
 - Reels scheduled inside the Instagram app are not visible to this tool.
+- Reels are not cross-posted to Facebook: Meta's publishing API cannot switch on "Also share to Facebook".
 - Reels: MP4 or MOV, under 300 MB. Files are deleted from storage after posting.
 - A Reel marked "Check the app before retrying" may already be live. Look first.
 
 ## Development
     npm test            # runs against fake platform APIs
     npm run deploy      # after any code change
+
+## License
+[MIT](LICENSE)
