@@ -2,7 +2,7 @@
 
 # 📅 PostQueue
 
-### Free, open-source scheduler for YouTube Shorts and Instagram Reels
+### Free, open-source scheduler and dashboard for YouTube Shorts and Instagram Reels
 
 Drop your videos. AI writes the captions. Your channel history suggests when to post.
 
@@ -12,9 +12,9 @@ Drop your videos. AI writes the captions. Your channel history suggests when to 
 ![Cloudflare Workers](https://img.shields.io/badge/Runs%20on-Cloudflare%20Workers-f38020.svg)
 ![PRs welcome](https://img.shields.io/badge/PRs-welcome-0ea5e9.svg)
 
-[Features](#-features) · [How it works](#-how-it-works) · [Setup](#setup-windows-once) · [Limits](#limits)
+[Features](#-features) · [How it works](#-how-it-works) · [Setup](#setup-windows-and-mac-once) · [Limits](#limits)
 
-<img src="docs/screenshot.png" alt="PostQueue queue screen with sample data" width="820">
+<img src="docs/screenshot.png" alt="PostQueue dashboard with sample data" width="820">
 
 </div>
 
@@ -24,8 +24,9 @@ Drop your videos. AI writes the captions. Your channel history suggests when to 
 |---|---|
 | 🎬 **Watches your video, writes the caption** | Google Gemini looks at the video and drafts titles, descriptions and captions for you to edit. |
 | 📈 **Reads your channel, suggests when to post** | Learns from your past posts and their views, then proposes the date and time for each video. |
+| 📊 **One control panel** | The week ahead, plus views, likes, comments and top posts across your accounts, filtered by brand or account. |
 | 📦 **Bulk scheduling** | Drop several videos, pick accounts for each, schedule them all in one click. |
-| 🔁 **One video, many accounts** | Send the same video to YouTube and Instagram, with captions written per account. |
+| 🔁 **One video, many accounts** | Send the same video to YouTube and Instagram, with captions written per account. Facebook Page posting is in beta: not yet tested against a real Page. |
 | 🗂️ **Brands** | Keep each brand's accounts and writing tone separate. |
 | ⏳ **Runway view** | See how many videos each account has queued and when it runs out. |
 | 🔌 **Official APIs only** | No password sharing, no browser bots. |
@@ -45,13 +46,13 @@ flowchart LR
     B --> C[Suggested times]
     C --> D[Schedule all]
     D --> E[YouTube publishes at the set time]
-    D --> F[PostQueue publishes the Reel at the set time]
+    D --> F[PostQueue publishes Instagram and Facebook Reels at the set time]
 ```
 
 <details>
-<summary><b>See the upload screen</b></summary>
+<summary><b>See the new post screen</b></summary>
 <br>
-<img src="docs/upload.png" alt="PostQueue upload screen with a sample video" width="820">
+<img src="docs/upload.png" alt="PostQueue new post screen with a sample video" width="820">
 </details>
 
 > Each person runs their own copy with their own Cloudflare, Google and Meta accounts. Nothing is shared
@@ -63,28 +64,43 @@ flowchart LR
 
 ---
 
-## Setup (Windows, once)
+## Setup (Windows and Mac, once)
 
 Replace `<APP>` below with your app address, for example `https://postqueue.yourname.workers.dev`.
 
-### Step 1: Prepare the PC
-1. Install Node.js 22 or newer (nodejs.org).
-2. Download this repository (**Code**, **Download ZIP**) and unzip it, or `git clone` it.
-3. Open the project folder, click the address bar, type `cmd`, press Enter.
-4. Run:
+The `npx` and `npm` commands are the same on both. Only opening the folder and editing the config differ.
+
+### Step 1: Prepare your computer
+Download this repository (**Code**, **Download ZIP**) and unzip it, or `git clone` it.
+
+#### Windows
+1. Install Node.js 22 or newer from nodejs.org.
+2. Open the project folder, click the address bar, type `cmd`, press Enter.
+3. Run:
 
        node -v
        npm install
        copy wrangler.example.toml wrangler.toml
 
-   (On Mac or Linux use `cp`.) `wrangler.toml` holds your own IDs and is ignored by git.
+#### Mac
+1. Install Node.js 22 or newer from nodejs.org (or `brew install node`).
+2. Open **Terminal** (press Cmd + Space, type `terminal`, press Enter).
+3. Type `cd ` (with a space), drag the project folder onto the Terminal window, press Enter.
+4. Run:
+
+       node -v
+       npm install
+       cp wrangler.example.toml wrangler.toml
+
+Linux works the same way as Mac. `wrangler.toml` holds your own IDs and is ignored by git.
 
 ### Step 2: Cloudflare
 An account that already hosts other sites is fine; this is a separate project.
 
 1. `npx wrangler login`, then click **Allow** in the browser.
 2. `npx wrangler d1 create postqueue`. If asked to add it to the config, type **n**.
-3. `notepad wrangler.toml`, replace `PASTE_DATABASE_ID_HERE` with your `database_id`, save.
+3. Open the config (Windows: `notepad wrangler.toml`, Mac: `open -e wrangler.toml`), replace
+   `PASTE_DATABASE_ID_HERE` with your `database_id`, save.
    Change `TZ_OFFSET_MIN` if you are not on Indian time (minutes ahead of UTC).
 4. In dash.cloudflare.com open **R2 Object Storage** and activate it (may ask for a card; 10 GB is free).
 5. Run:
@@ -138,11 +154,24 @@ Use a long, unique password: anyone who knows your app address can reach the sig
 No redirect URL, app ID or app secret is needed. If an error mentions `appsecret_proof`, run
 `npx wrangler secret put META_APP_SECRET`.
 
-### Step 5: Captions
+### Step 5: Facebook Page (optional, beta)
+Works with Pages, not personal profiles. Meta renames these screens often.
+1. In your Meta app, **Add use case**, **Manage everything on your Page**, and add the permissions
+   `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`.
+2. **App settings**, **Basic**: privacy policy `<APP>/privacy`, pick a category. Switch the app to **Live**
+   (posts from an app in Development mode may be visible only to you).
+3. business.facebook.com, **Settings**, **System users**: add one (Admin), **Assign assets**: your Page
+   (full control) and your app.
+4. **Generate new token**: choose the app, expiry **Never**, tick the three permissions, copy it.
+5. In PostQueue: **Channels**, **+ Connect Facebook Page** under the brand, enter the Page name, paste the token.
+
+Turn off Instagram's own "share to Facebook" if you see double posts.
+
+### Step 6: Captions
 Create a key at https://aistudio.google.com/apikey, then `npx wrangler secret put GEMINI_API_KEY`.
 Google may use free-tier content to improve its products, so don't upload anything confidential.
 
-### Step 6: Test
+### Step 7: Test
 Schedule one throwaway video (it goes public) to one YouTube channel and one Instagram account, 20 minutes ahead.
 YouTube Studio should show **Scheduled**; later the Queue tab should show **Published**.
 Check both posts from a different account.
@@ -153,16 +182,23 @@ Check both posts from a different account.
 1. **Upload:** drop videos, tick accounts, add a one-line note if useful.
 2. **Write captions and pick times**, edit anything, **Schedule all**. Keep the tab open until uploads finish.
 3. **Queue:** see when each account runs out of videos.
-4. New app to promote: **Channels**, **Add a brand**.
+4. **Home:** the week ahead and how your posts did.
+5. New app to promote: **Channels**, **Add a brand**.
 
 ## Limits
+- Dashboard numbers cover the latest 50 YouTube and 25 Instagram posts per account.
+  Instagram views need `instagram_manage_insights`; likes and comments work without it.
 - Videos up to 14 MB are sent whole to the AI; larger ones send 6 still frames with no sound.
 - Timing is a general guess until an account has about a dozen posts older than 2 days.
 - Edit or delete a scheduled YouTube video in YouTube Studio.
 - Reels scheduled inside the Instagram app are not visible to this tool.
-- Reels are not cross-posted to Facebook: Meta's publishing API cannot switch on "Also share to Facebook".
+- Facebook Reels must be 3 to 90 seconds. Their times follow Instagram; Facebook views are not read.
 - Reels: MP4 or MOV, under 300 MB. Files are deleted from storage after posting.
 - A Reel marked "Check the app before retrying" may already be live. Look first.
+
+## Updating
+Get the new files (`git pull`, or download again and copy over, keeping your `wrangler.toml`), then run
+`npm install` and `npm run deploy`. Press Ctrl + F5 (Mac: Cmd + Shift + R) in the app.
 
 ## Development
     npm test            # runs against fake platform APIs

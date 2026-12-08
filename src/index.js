@@ -1,11 +1,11 @@
 import * as yt from './youtube.js';
 import * as ig from './instagram.js';
-import { tick, syncChannel, releaseMedia } from './publisher.js';
+import * as fb from './facebook.js';
+import { tick, syncChannel, releaseMedia, ensureMetrics } from './publisher.js';
 import { nextSlots } from './slots.js';
 import { json, HttpError, sign, safeEqual, seal, unseal } from './util.js';
 
 const SESSION = 30 * 86400000;
-const PENDING = "('scheduled','preparing','processing','publishing','handed')";
 
 const cookie = (req, name) => (req.headers.get('cookie') || '').match(new RegExp(`(?:^|; )${name}=([^;]+)`))?.[1];
 const all = async (stmt) => (await stmt.all()).results;
@@ -51,12 +51,22 @@ async function suggest(env, items, held = []) {
   const wanted = {};
   for (const it of items) for (const c of it.channelIds) (wanted[c] ||= []).push(it.key);
   const out = [];
-  for (const [id, keys] of Object.entries(wanted)) {
-    const channel = await channelById(env, Number(id));
+  const channels = [];
+  for (const id of Object.keys(wanted)) channels.push(await channelById(env, Number(id)));
+  channels.sort((a, b) => (a.platform === 'facebook') - (b.platform === 'facebook')); // Facebook follows Instagram
+  for (const channel of channels) {
+    let keys = wanted[channel.id];
+    if (channel.platform === 'facebook') {
+      keys = keys.filter((key) => {
+        const twin = out.find((s) => s.key === key && s.platform === 'instagram' && s.brandId === channel.brand_id);
+        if (twin) out.push({ key, channelId: channel.id, publishAt: twin.publishAt, reason: 'Same time as Instagram' });
+        return !twin;
+      });
+    }
     const { taken, history } = await timeline(env, channel.id);
     taken.push(...held.filter((h) => h.channelId === channel.id).map((h) => h.at)); // planned on screen, not yet uploaded
     const slots = nextSlots({ count: keys.length, perDay: channel.per_day, taken, history, offsetMin: offset, now: Date.now() });
-    slots.forEach((s, i) => out.push({ key: keys[i], channelId: channel.id, publishAt: s.at, reason: s.reason }));
+    slots.forEach((s, i) => out.push({ key: keys[i], channelId: channel.id, platform: channel.platform, brandId: channel.brand_id, publishAt: s.at, reason: s.reason }));
   }
   return out;
 }
@@ -81,6 +91,14 @@ async function api(req, env, url) {
   if (method !== 'GET' && req.headers.get('x-app') !== '1') throw new HttpError(403, 'Bad request origin');
 
   if (path === 'state') return json(await state(env));
+
+  if (path === 'analytics') {
+    await ensureMetrics(env);
+    return json(await all(env.DB.prepare(
+      `SELECT h.channel_id, h.at, h.title, h.views, m.likes, m.comments, m.url FROM history h
+       LEFT JOIN metrics m ON m.channel_id=h.channel_id AND m.external_id=h.external_id
+       WHERE h.scheduled=0 ORDER BY h.at DESC LIMIT 1000`)));
+  }
 
   // Gemini passthrough: the browser builds the request, the key never leaves the server
   if (path === 'ai' && method === 'POST') {
@@ -138,7 +156,7 @@ async function api(req, env, url) {
   if (path === 'instagram/schedule' && method === 'POST') {
     const v = await req.json();
     const channel = await channelById(env, v.channelId);
-    if (channel.platform !== 'instagram') throw new HttpError(400, 'Not an Instagram account');
+    if (channel.platform === 'youtube') throw new HttpError(400, 'Not an Instagram or Facebook account');
     checkTime(v.publishAt);
     if (!(await env.MEDIA.head(v.key))) throw new HttpError(400, 'Video upload not found');
     const caption = String(v.caption || '').slice(0, 2200);
@@ -150,6 +168,9 @@ async function api(req, env, url) {
   if (path === 'instagram/connect' && method === 'POST') {
     return json(await ig.connect(env, await req.json()));
   }
+  if (path === 'facebook/connect' && method === 'POST') {
+    return json(await fb.connect(env, await req.json()));
+  }
 
   let m;
   if ((m = path.match(/^posts\/(\d+)\/(cancel|reschedule)$/)) && method === 'POST') {
@@ -157,13 +178,13 @@ async function api(req, env, url) {
     if (!post) throw new HttpError(404, 'Post not found');
     if (m[2] === 'cancel') {
       if (post.status === 'handed') throw new HttpError(400, 'This one is already on YouTube. Change or delete it in YouTube Studio.');
-      if (['preparing', 'publishing'].includes(post.status)) throw new HttpError(409, 'Publishing right now; try again in a minute.');
+      if (['preparing', 'publishing', 'finishing'].includes(post.status)) throw new HttpError(409, 'Publishing right now; try again in a minute.');
       await env.DB.prepare("UPDATE posts SET status='cancelled', updated_at=? WHERE id=?").bind(Date.now(), post.id).run();
       await releaseMedia(env, post.media_key);
     } else {
       const { publishAt } = await req.json();
       checkTime(publishAt);
-      if (post.platform !== 'instagram' || !['scheduled', 'failed', 'check'].includes(post.status)) throw new HttpError(400, 'Only queued or failed Reels can be moved here.');
+      if (post.platform === 'youtube' || !['scheduled', 'failed', 'check'].includes(post.status)) throw new HttpError(400, 'Only queued or failed Reels can be moved here.');
       if (!(await env.MEDIA.head(post.media_key))) throw new HttpError(400, 'The video file is gone. Upload it again.');
       await env.DB.prepare("UPDATE posts SET status='scheduled', publish_at=?, attempts=0, container_id=NULL, error=NULL, updated_at=? WHERE id=?")
         .bind(publishAt, Date.now(), post.id).run();
@@ -180,10 +201,12 @@ async function api(req, env, url) {
     return json({ ok: true });
   }
   if ((m = path.match(/^channels\/(\d+)$/)) && method === 'DELETE') {
-    const busy = await env.DB.prepare(`SELECT COUNT(*) AS n FROM posts WHERE channel_id=? AND status IN ('scheduled','preparing','processing','publishing')`).bind(m[1]).first();
+    const busy = await env.DB.prepare(`SELECT COUNT(*) AS n FROM posts WHERE channel_id=? AND status IN ('scheduled','preparing','processing','publishing','finishing')`).bind(m[1]).first();
     if (busy.n) throw new HttpError(400, 'Cancel this account’s queued Reels first.');
+    await ensureMetrics(env);
     await env.DB.batch([
       env.DB.prepare('DELETE FROM history WHERE channel_id=?').bind(m[1]),
+      env.DB.prepare('DELETE FROM metrics WHERE channel_id=?').bind(m[1]),
       env.DB.prepare('DELETE FROM channels WHERE id=?').bind(m[1]),
     ]);
     return json({ ok: true });
@@ -241,10 +264,10 @@ async function media(req, env, url) {
 }
 
 const PRIVACY = `<!doctype html><meta charset="utf-8"><title>PostQueue privacy</title><h1>Privacy</h1>
-<p>PostQueue is a private tool used only by its owner to schedule videos to the owner's own YouTube channels and Instagram accounts.
+<p>PostQueue is a private tool used only by its owner to schedule videos to the owner's own YouTube channels, Instagram accounts and Facebook Pages.
 It stores access tokens (encrypted), post details and view counts in the owner's own Cloudflare account, and shares them with no one.
 Video files are deleted after publishing. Video content may be sent to the Google Gemini API to draft captions.
-Access can be revoked at any time in Google or Instagram account settings.</p>`;
+Access can be revoked at any time in Google, Instagram or Facebook account settings.</p>`;
 
 export default {
   async fetch(req, env) {

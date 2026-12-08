@@ -52,6 +52,20 @@ globalThis.fetch = async (input, init = {}) => {
     if (publishFails === 'timeout') throw new Error('network timeout');
     return ok({ id: 'media1' });
   }
+  if (url.includes('/channels?part=contentDetails')) return ok({ items: [{ contentDetails: { relatedPlaylists: { uploads: 'UP' } } }] });
+  if (url.includes('/playlistItems?')) return ok({ items: [{ contentDetails: { videoId: 'old1' } }] });
+  if (url.includes('/videos?part=snippet,statistics')) return ok({ items: [{ id: 'old1', status: { privacyStatus: 'public' }, snippet: { title: 'Old one', publishedAt: '2026-11-01T10:00:00Z' }, statistics: { viewCount: '900', likeCount: '40', commentCount: '3' } }] });
+  if (url.includes('/me/accounts?')) return ok({ data: [{ id: '777', name: 'Demo Page', access_token: 'page-secret-token' }] });
+  if (url.endsWith('/777/video_reels')) {
+    return String(init.body).includes('upload_phase=start')
+      ? ok({ video_id: 'v9', upload_url: 'https://rupload.facebook.com/video-upload/v26.0/v9' })
+      : ok({ success: true });
+  }
+  if (url.startsWith('https://rupload.facebook.com/')) return ok({ success: true });
+  if (url.includes('/v9?fields=status')) {
+    const finished = calls.some((c) => String(c.init.body).includes('upload_phase=finish'));
+    return ok({ status: { uploading_phase: { status: 'complete' }, publishing_phase: { status: finished ? 'complete' : 'not_started' } } });
+  }
   throw new Error('unexpected call ' + url);
 };
 
@@ -189,4 +203,38 @@ test('planned-but-not-uploaded times are not handed out twice', async () => {
   const a = await jsonReq('/api/suggest', { method: 'POST', body: { items: [{ key: 'a', channelIds: [1] }] } });
   const b = await jsonReq('/api/suggest', { method: 'POST', body: { items: [{ key: 'b', channelIds: [1] }], held: [{ channelId: 1, at: a[0].publishAt }] } });
   assert.notEqual(a[0].publishAt, b[0].publishAt);
+});
+
+test('Facebook Page: same time as Instagram, publishes once at that time', async () => {
+  await jsonReq('/api/facebook/connect', { method: 'POST', body: { brandId: 1, token: 'EAA-secret-token-value-123456' } });
+  const fbId = env.DB.raw.prepare("SELECT id, tokens FROM channels WHERE platform='facebook'").get();
+  assert.ok(!fbId.tokens.includes('page-secret'));
+  const slots = await jsonReq('/api/suggest', { method: 'POST', body: { items: [{ key: 'v', channelIds: [fbId.id, 2] }] } });
+  assert.equal(slots.length, 2);
+  assert.equal(slots[0].publishAt, slots[1].publishAt);
+
+  const at = Date.now() + HOUR;
+  const key = await queueReel(Date.now() + 9 * 24 * HOUR); // keeps the file in storage via a later Instagram post
+  await jsonReq('/api/instagram/schedule', { method: 'POST', body: { channelId: fbId.id, key, caption: 'Hi', publishAt: at, fileName: 'a.mp4' } });
+  const row = () => env.DB.raw.prepare('SELECT * FROM posts WHERE channel_id=? ORDER BY id DESC').get(fbId.id);
+  const finishes = () => calls.filter((c) => String(c.init.body).includes('upload_phase=finish')).length;
+  await tick(env, at - 5 * 60000);
+  assert.equal(row().status, 'processing');
+  await tick(env, at - 60000);
+  assert.equal(finishes(), 0);
+  await tick(env, at + 1000);
+  assert.equal(row().status, 'finishing');
+  await tick(env, at + 61000);
+  assert.equal(row().status, 'published');
+  await tick(env, at + 121000);
+  assert.equal(finishes(), 1);
+});
+
+test('analytics: stats are read per account and survive a re-sync', async () => {
+  await jsonReq('/api/channels/1/sync', { method: 'POST', body: {} });
+  await jsonReq('/api/channels/1/sync', { method: 'POST', body: {} });
+  const rows = (await jsonReq('/api/analytics')).filter((r) => r.channel_id === 1);
+  assert.equal(rows.length, 1);
+  assert.deepEqual([rows[0].views, rows[0].likes, rows[0].comments], [900, 40, 3]);
+  assert.equal(rows[0].url, 'https://www.youtube.com/shorts/old1');
 });

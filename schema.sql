@@ -22,3 +22,5 @@ CREATE TABLE IF NOT EXISTS history (
 INSERT OR IGNORE INTO brands (id, name, voice, link) VALUES
   (1, 'My brand', 'Friendly and clear, with a strong hook in the first line.', '');
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS metrics (
+  channel_id INTEGER NOT NULL, external_id TEXT NOT NULL, likes INTEGER, comments INTEGER, url TEXT, PRIMARY KEY (channel_id, external_id));

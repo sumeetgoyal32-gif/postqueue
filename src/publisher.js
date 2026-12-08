@@ -1,6 +1,7 @@
 // Runs every minute: publishes due Reels and refreshes stats.
 import * as ig from './instagram.js';
 import * as yt from './youtube.js';
+import * as fb from './facebook.js';
 import { sign } from './util.js';
 
 const MIN = 60000;
@@ -33,11 +34,13 @@ async function step(env, post, now) {
   if (!channel) return set(env, post.id, { status: 'failed', error: 'Channel was disconnected' });
   const origin = (await env.DB.prepare("SELECT value FROM settings WHERE key='origin'").first())?.value;
 
+  const facebook = channel.platform === 'facebook';
   if (post.status === 'scheduled') {
     if (now - post.publish_at > TOO_LATE) return set(env, post.id, { status: 'failed', error: 'Missed its time by over 6 hours. Pick a new time.' });
     if (!(await claim(env, post.id, 'scheduled', 'preparing'))) return;
     try {
-      const id = await ig.createReel(env, channel, await mediaUrl(env, origin, post.media_key), post.caption);
+      const url = await mediaUrl(env, origin, post.media_key);
+      const id = facebook ? await fb.createReel(env, channel, url) : await ig.createReel(env, channel, url, post.caption);
       await set(env, post.id, { status: 'processing', container_id: id, attempts: 0, error: null });
     } catch (e) {
       const attempts = post.attempts + 1;
@@ -45,6 +48,7 @@ async function step(env, post, now) {
     }
     return;
   }
+  if (facebook) return stepFacebook(env, channel, post, now);
 
   // processing
   try {
@@ -76,14 +80,56 @@ async function step(env, post, now) {
   }
 }
 
+async function stepFacebook(env, channel, post, now) {
+  const late = now - post.publish_at > 60 * MIN;
+  try {
+    const s = await fb.videoStatus(env, channel, post.container_id);
+    const phases = [s.uploading_phase, s.processing_phase, s.publishing_phase];
+    const broken = phases.find((p) => p?.status === 'error');
+    if (broken || s.video_status === 'error') {
+      return set(env, post.id, { status: 'failed', error: `Facebook could not process the video: ${broken?.error?.message || s.video_status}` });
+    }
+    if (post.status === 'finishing') {
+      if (s.publishing_phase?.status === 'complete') {
+        await set(env, post.id, { status: 'published', error: null });
+        return releaseMedia(env, post.media_key);
+      }
+      if (late) await set(env, post.id, { status: 'check', error: 'Sent to Facebook but not confirmed after an hour' });
+      return;
+    }
+    if (s.uploading_phase?.status !== 'complete') {
+      if (late) await set(env, post.id, { status: 'failed', error: 'Facebook was still fetching the video after an hour' });
+      return;
+    }
+  } catch (e) {
+    if (late) await set(env, post.id, { status: post.status === 'finishing' ? 'check' : 'failed', error: e.message });
+    return;
+  }
+  if (now < post.publish_at || !(await claim(env, post.id, 'processing', 'publishing'))) return;
+  try {
+    await fb.publish(env, channel, post.container_id, post.caption);
+    await set(env, post.id, { status: 'finishing', external_id: post.container_id, error: null });
+  } catch (e) {
+    await set(env, post.id, { status: e.api ? 'failed' : 'check', error: e.message });
+  }
+}
+
+// created on demand so an existing install needs no database step after updating
+export const ensureMetrics = (env) => env.DB.prepare(
+  'CREATE TABLE IF NOT EXISTS metrics (channel_id INTEGER NOT NULL, external_id TEXT NOT NULL, likes INTEGER, comments INTEGER, url TEXT, PRIMARY KEY (channel_id, external_id))'
+).run();
+
 export async function syncChannel(env, channel) {
-  const rows = await (channel.platform === 'youtube' ? yt : ig).history(env, channel);
+  await ensureMetrics(env);
+  const rows = await { youtube: yt, instagram: ig, facebook: fb }[channel.platform].history(env, channel);
   const stmts = [env.DB.prepare('DELETE FROM history WHERE channel_id=? AND scheduled=1').bind(channel.id)];
   for (const r of rows) {
     stmts.push(env.DB.prepare(
       `INSERT INTO history (channel_id, external_id, at, views, scheduled, title) VALUES (?,?,?,?,?,?)
        ON CONFLICT(channel_id, external_id) DO UPDATE SET at=excluded.at, views=excluded.views, scheduled=excluded.scheduled, title=excluded.title`
     ).bind(channel.id, r.id, r.at, r.views, r.scheduled, r.title));
+    stmts.push(env.DB.prepare('INSERT OR REPLACE INTO metrics (channel_id, external_id, likes, comments, url) VALUES (?,?,?,?,?)')
+      .bind(channel.id, r.id, r.likes ?? null, r.comments ?? null, r.url ?? null));
   }
   stmts.push(env.DB.prepare('UPDATE channels SET synced_at=?, error=NULL WHERE id=?').bind(Date.now(), channel.id));
   await env.DB.batch(stmts);
@@ -97,7 +143,7 @@ export async function tick(env, now = Date.now()) {
   await env.DB.prepare("UPDATE posts SET status='published' WHERE status='handed' AND publish_at<?").bind(now).run(); // YouTube publishes these itself
 
   const { results } = await env.DB.prepare(
-    `SELECT * FROM posts WHERE status='processing' OR (status='scheduled' AND publish_at<=?) ORDER BY publish_at LIMIT 6`
+    `SELECT * FROM posts WHERE status IN ('processing','finishing') OR (status='scheduled' AND publish_at<=?) ORDER BY publish_at LIMIT 6`
   ).bind(now + PREP).all();
   for (const post of results) await step(env, post, now);
   if (results.length) return; // stay inside the free plan's per-run request limit

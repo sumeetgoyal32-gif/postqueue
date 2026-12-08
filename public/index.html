@@ -4,25 +4,32 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PostQueue</title>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&family=Figtree:wght@400;500;600;700&display=swap">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <form id="login" hidden>
-  <h1>PostQueue</h1>
+  <div class="logo">PostQueue</div>
+  <p>One place to schedule your videos and see how they did.</p>
   <input type="password" id="password" placeholder="Your app password" autocomplete="current-password" required>
-  <button>Sign in</button>
+  <button class="primary">Sign in</button>
 </form>
 <div id="app" hidden>
-  <header>
-    <h1>PostQueue</h1>
+  <aside>
+    <div class="logo">PostQueue</div>
     <nav>
-      <button data-tab="upload" class="on">Upload</button>
-      <button data-tab="queue">Queue</button>
-      <button data-tab="channels">Channels</button>
+      <button data-tab="home" class="on"><svg viewBox="0 0 24 24"><path d="M4 11 12 4l8 7v9h-5v-6H9v6H4z"/></svg>Home</button>
+      <button data-tab="upload"><svg viewBox="0 0 24 24"><path d="M12 16V5m0 0-5 5m5-5 5 5M5 20h14"/></svg>New post</button>
+      <button data-tab="queue"><svg viewBox="0 0 24 24"><path d="M5 6h14v14H5zM5 10h14M9 3v5m6-5v5"/></svg>Queue</button>
+      <button data-tab="channels"><svg viewBox="0 0 24 24"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm-7 8c0-3.5 3-5.5 7-5.5s7 2 7 5.5"/></svg>Accounts</button>
     </nav>
-  </header>
+  </aside>
   <main>
-    <section id="upload">
+    <header><h1 id="title">Home</h1><button id="new" class="primary">+ New post</button></header>
+    <section id="home"></section>
+    <section id="upload" hidden>
+      <ol id="steps"><li class="on">Add videos</li><li>Choose accounts</li><li>Check and schedule</li></ol>
       <label id="drop">
         <input type="file" id="files" accept="video/mp4,video/quicktime" multiple hidden>
         <strong>Drop videos here</strong><span>or click to choose. MP4 or MOV, several at once.</span>

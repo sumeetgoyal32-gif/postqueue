@@ -87,6 +87,9 @@ export async function history(env, channel) {
       views: scheduled ? null : Number(v.statistics?.viewCount ?? 0),
       scheduled: scheduled ? 1 : 0,
       title: v.snippet.title,
+      likes: v.statistics?.likeCount == null ? null : Number(v.statistics.likeCount),
+      comments: v.statistics?.commentCount == null ? null : Number(v.statistics.commentCount),
+      url: `https://www.youtube.com/shorts/${v.id}`,
     }];
   });
 }

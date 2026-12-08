@@ -1,3 +1,5 @@
+import { loadDashboard } from './dashboard.js';
+
 const $ = (s) => document.querySelector(s);
 let state = { brands: [], channels: [], posts: [] };
 let videos = [];
@@ -37,9 +39,10 @@ const fmt = (t) => new Date(t).toLocaleString('en-IN', { weekday: 'short', day: 
 const toInput = (t) => (Number.isFinite(t) ? new Date(t - new Date(t).getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '');
 const channel = (id) => state.channels.find((c) => c.id === id);
 const brand = (id) => state.brands.find((b) => b.id === id);
-const label = (c) => `${brand(c.brand_id)?.name} · ${c.platform === 'youtube' ? 'YouTube' : 'Instagram'} · ${c.name}`;
+const PLATFORM = { youtube: ['YouTube', 'YT'], instagram: ['Instagram', 'IG'], facebook: ['Facebook', 'FB'] };
+const label = (c) => `${brand(c.brand_id)?.name} · ${PLATFORM[c.platform][0]} · ${c.name}`;
 
-const badge = (c) => el('span', { className: `badge ${c.platform}`, title: c.platform === 'youtube' ? 'YouTube' : 'Instagram' }, c.platform === 'youtube' ? 'YT' : 'IG');
+const badge = (c) => el('span', { className: `badge ${c.platform}`, title: PLATFORM[c.platform][0] }, PLATFORM[c.platform][1]);
 const who = (c) => el('span', { className: 'name' }, badge(c), el('span', {}, el('strong', {}, c.name), el('span', { className: 'mute' }, ` · ${brand(c.brand_id)?.name}`)));
 
 function showLogin() { $('#app').hidden = true; $('#login').hidden = false; }
@@ -48,6 +51,16 @@ async function load() {
   state = await api('state');
   $('#login').hidden = true; $('#app').hidden = false;
   renderVideos(); renderQueue(); renderChannels();
+  await loadDashboard({ state: () => state, api, el, badge, channel, brand, fmt, toast, go, PLATFORM });
+}
+
+const TITLES = { home: 'Home', upload: 'New post', queue: 'Queue', channels: 'Accounts' };
+function go(tab) {
+  document.querySelectorAll('nav button').forEach((x) => x.classList.toggle('on', x.dataset.tab === tab));
+  for (const id of Object.keys(TITLES)) $('#' + id).hidden = id !== tab;
+  $('#title').textContent = TITLES[tab];
+  $('#new').hidden = tab === 'upload';
+  scrollTo(0, 0);
 }
 
 /* ---------- upload ---------- */
@@ -64,15 +77,40 @@ function renderVideos() {
   $('#go').hidden = !videos.some((v) => v.rows?.some((r) => r.status !== 'done'));
   $('#plan').hidden = videos.every((v) => v.rows);
   $('#videos').replaceChildren(...videos.map(videoCard));
+  const step = !videos.length ? 0 : videos.some((v) => !v.picked.size) ? 1 : 2;
+  document.querySelectorAll('#steps li').forEach((li, i) => { li.className = i === step ? 'on' : i < step ? 'done' : ''; });
+}
+
+// ticking an Instagram account also ticks that brand's Facebook Page, like Instagram's auto-share
+function togglePick(v, c) {
+  const on = !v.picked.has(c.id);
+  const twins = c.platform === 'instagram' ? state.channels.filter((x) => x.platform === 'facebook' && x.brand_id === c.brand_id) : [];
+  for (const x of [c, ...twins]) on ? v.picked.add(x.id) : v.picked.delete(x.id);
+}
+
+const locked = (v) => v.rows?.some((r) => r.status === 'done');
+function change(v, fn) {
+  if (locked(v)) return toast('Already scheduled. Remove it and add it again to post elsewhere.');
+  fn(); v.rows = null; renderVideos();
+}
+
+// accounts grouped by brand, so one click picks everything for a brand
+function picker(v) {
+  return state.brands.map((b) => {
+    const own = state.channels.filter((c) => c.brand_id === b.id);
+    if (!own.length) return null;
+    const all = own.every((c) => v.picked.has(c.id));
+    return el('div', { className: 'brandpick' },
+      el('button', { className: 'brandall' + (all ? ' on' : ''), title: `All ${b.name} accounts`, onclick: () => change(v, () => own.forEach((c) => (all ? v.picked.delete(c.id) : v.picked.add(c.id)))) }, b.name),
+      el('div', { className: 'chips' }, own.map((c) => el('button', { className: 'chip' + (v.picked.has(c.id) ? ' on' : ''), 'aria-pressed': v.picked.has(c.id), onclick: () => change(v, () => togglePick(v, c)) }, badge(c), c.name))));
+  }).filter(Boolean);
 }
 
 function videoCard(v) {
-  const chips = state.channels.map((c) => el('span', {
-    className: 'chip' + (v.picked.has(c.id) ? ' on' : ''),
-    onclick: () => { if (v.rows?.some((r) => r.status === 'done')) return toast('Already scheduled. Remove it and add it again to post elsewhere.'); v.picked.has(c.id) ? v.picked.delete(c.id) : v.picked.add(c.id); v.rows = null; renderVideos(); },
-  }, badge(c), `${brand(c.brand_id)?.name} · ${c.name}`));
+  const groups = picker(v);
+  const others = videos.filter((x) => x !== v && !locked(x));
   const platforms = [...v.picked].map((id) => channel(id)?.platform);
-  const repeated = ['youtube', 'instagram'].some((p) => platforms.filter((x) => x === p).length > 1);
+  const repeated = Object.keys(PLATFORM).some((p) => platforms.filter((x) => x === p).length > 1);
   const check = (key, text) => el('label', { className: 'mute' },
     el('input', { type: 'checkbox', checked: v[key], onchange: (e) => (v[key] = e.target.checked) }), ' ' + text);
 
@@ -81,7 +119,8 @@ function videoCard(v) {
     el('div', {},
       el('div', { className: 'line' }, el('strong', {}, v.file.name),
         el('button', { onclick: () => { videos = videos.filter((x) => x !== v); renderVideos(); } }, 'Remove')),
-      el('div', { className: 'chips' }, chips.length ? chips : el('span', { className: 'mute' }, 'Connect an account in the Channels tab first.')),
+      el('div', { className: 'picker' }, groups.length ? groups : el('span', { className: 'mute' }, 'Connect an account in the Accounts tab first.')),
+      v === videos[0] && others.length > 0 && v.picked.size > 0 && el('button', { className: 'link', onclick: () => { others.forEach((x) => { x.picked = new Set(v.picked); x.rows = null; }); renderVideos(); } }, `Use these accounts for all ${videos.length} videos`),
       repeated && el('div', { className: 'warn' }, 'Same file on two accounts of one platform: usually only one copy gets recommended. Use a different edit.'),
       el('input', { type: 'text', placeholder: 'Optional: what is this video about?', value: v.note, oninput: (e) => (v.note = e.target.value) }),
       platforms.includes('youtube') && el('div', { className: 'line' }, check('madeForKids', 'Made for kids'), check('synthetic', 'Realistic AI / altered content')),
@@ -137,6 +176,7 @@ File name: ${v.file.name}
 Creator's note: ${v.note || '(none)'}
 Targets: ${JSON.stringify(targets)}
 Rules: use only facts visible or audible in the video or the note; never invent offers, prices, rates, rewards or results.
+Facebook: same style as Instagram, without "link in bio".
 YouTube: "title" under 90 characters, "caption" is a 2-3 line description ending with 3 hashtags.
 Instagram: "title" empty, "caption" has a hook first line, 2-3 short lines, a call to action and 3-5 relevant hashtags.
 Add the brand link only to YouTube descriptions; on Instagram say "link in bio" if the brand has a link.
@@ -191,7 +231,7 @@ async function uploadYouTube(v, r, progress) {
   }
 }
 
-// one upload per file, shared by every Instagram account that uses it
+// one upload per file, shared by every Instagram account and Facebook Page that uses it
 async function uploadMedia(v, progress) {
   if (v.mediaKey) return v.mediaKey;
   const SIZE = 10 * 1024 * 1024;
@@ -221,7 +261,7 @@ async function scheduleAll() {
         say('busy', 'Uploading…');
         if (c.platform === 'youtube') await uploadYouTube(v, r, progress);
         else {
-          if (v.file.size > 300e6) throw new Error('Instagram Reels must be under 300 MB');
+          if (v.file.size > 300e6) throw new Error('Reels must be under 300 MB');
           const key = await uploadMedia(v, progress);
           await api('instagram/schedule', { channelId: r.channelId, key, caption: r.caption, publishAt: r.publishAt, fileName: v.file.name });
         }
@@ -242,11 +282,17 @@ async function scheduleAll() {
 
 /* ---------- queue ---------- */
 const STATUS = {
-  uploading: 'Upload not finished', scheduled: 'Queued', preparing: 'Preparing', processing: 'Instagram is processing', publishing: 'Publishing',
+  uploading: 'Upload not finished', scheduled: 'Queued', preparing: 'Preparing', processing: 'Processing', publishing: 'Publishing', finishing: 'Facebook is finishing',
   handed: 'Scheduled on YouTube', published: 'Published', failed: 'Failed', check: 'Check the app before retrying',
 };
 
+let queueFilter = '';
 function renderQueue() {
+  const filter = el('select', { 'aria-label': 'Account', onchange: (e) => { queueFilter = e.target.value; renderQueue(); } },
+    el('option', { value: '' }, 'All accounts'), state.channels.map((c) => el('option', { value: c.id }, label(c))));
+  filter.value = queueFilter;
+  const shown = state.posts.filter((p) => !queueFilter || p.channel_id === Number(queueFilter));
+  let day = '';
   $('#runway').replaceChildren(...state.channels.map((c) => {
     const days = c.runs_out ? Math.ceil((c.runs_out - Date.now()) / 86400000) : 0;
     const tone = days < 3 ? 'bad' : days < 7 ? 'warn' : 'ok';
@@ -255,23 +301,26 @@ function renderQueue() {
       el('div', { className: 'mute' }, c.runs_out ? `Last on ${fmt(c.runs_out)}` : 'Nothing queued'),
       el('div', {}, el('span', { className: `pill ${tone}` }, days < 3 ? 'Add a video now' : `Next video within ${days} days`)));
   }));
-  if (!state.channels.length) $('#runway').replaceChildren(el('div', { className: 'card empty' }, 'Connect an account in the Channels tab.'));
-  $('#posts').replaceChildren(el('h2', {}, 'Posts'), ...state.posts.map((p) => {
+  if (!state.channels.length) $('#runway').replaceChildren(el('div', { className: 'card empty' }, 'Connect an account in the Accounts tab.'));
+  $('#posts').replaceChildren(el('div', { className: 'line' }, el('h2', {}, 'Posts'), filter), ...shown.flatMap((p) => {
     const c = channel(p.channel_id);
-    const movable = c?.platform === 'instagram' && ['scheduled', 'failed', 'check'].includes(p.status);
+    const movable = c && c.platform !== 'youtube' && ['scheduled', 'failed', 'check'].includes(p.status);
     const when = el('input', { type: 'datetime-local', value: toInput(p.publish_at) });
     const act = (path, body) => async () => { try { await api(`posts/${p.id}/${path}`, body?.() || {}); await load(); } catch (e) { toast(e.message); } };
-    const tone = ['failed', 'check'].includes(p.status) ? 'bad' : p.status === 'published' ? 'ok' : ['preparing', 'processing', 'publishing', 'uploading'].includes(p.status) ? 'warn' : '';
-    return el('div', { className: 'card post' },
+    const tone = ['failed', 'check'].includes(p.status) ? 'bad' : p.status === 'published' ? 'ok' : ['preparing', 'processing', 'publishing', 'finishing', 'uploading'].includes(p.status) ? 'warn' : '';
+    const date = new Date(p.publish_at).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' });
+    const heading = date !== day && el('h3', {}, (day = date));
+    const card = el('div', { className: 'card post' },
       el('div', { className: 'line' }, el('strong', {}, p.title || p.file_name), el('span', { className: `pill ${tone}` }, STATUS[p.status] || p.status)),
       el('div', { className: 'line' }, c ? who(c) : el('span', { className: 'mute' }, 'disconnected'), el('span', { className: 'mute' }, fmt(p.publish_at))),
       p.error && el('div', { className: 'bad' }, p.error),
       el('div', { className: 'line' },
         movable && el('span', {}, when, ' ', el('button', { onclick: act('reschedule', () => ({ publishAt: new Date(when.value).getTime() })) }, 'Move / retry')),
         p.status === 'handed' && el('a', { href: `https://studio.youtube.com/video/${p.external_id}/edit`, target: '_blank', rel: 'noopener' }, 'Edit in YouTube Studio'),
-        !['published', 'handed', 'preparing', 'publishing'].includes(p.status) && el('button', { onclick: () => confirm('Remove this from the queue?') && act('cancel')() }, 'Remove')));
+        !['published', 'handed', 'preparing', 'publishing', 'finishing'].includes(p.status) && el('button', { onclick: () => confirm('Remove this from the queue?') && act('cancel')() }, 'Remove')));
+    return heading ? [heading, card] : [card];
   }));
-  if (!state.posts.length) $('#posts').append(el('div', { className: 'card empty' }, 'Nothing scheduled yet. Add videos in the Upload tab.'));
+  if (!shown.length) $('#posts').append(el('div', { className: 'card empty' }, 'Nothing scheduled yet. Add videos in the Upload tab.'));
 }
 
 /* ---------- channels ---------- */
@@ -290,6 +339,20 @@ function instagramForm(b) {
   return el('div', { className: 'row igform', hidden: true }, username, token, accountId, el('div', {}, save));
 }
 
+function facebookForm(b) {
+  const token = el('input', { type: 'password', placeholder: 'Paste the Meta token that has Page permissions', autocomplete: 'off' });
+  const page = el('input', { type: 'text', placeholder: 'Facebook Page name' });
+  const save = el('button', { className: 'primary', onclick: async () => {
+    save.disabled = true;
+    try {
+      const r = await api('facebook/connect', { brandId: b.id, token: token.value, page: page.value });
+      toast(`${r.name} connected`);
+      await load();
+    } catch (e) { toast(e.message); save.disabled = false; }
+  } }, 'Connect');
+  return el('div', { className: 'row fbform', hidden: true }, page, token, el('div', {}, save));
+}
+
 function renderChannels() {
   $('#brands').replaceChildren(...state.brands.map((b) => {
     const draft = { ...b };
@@ -297,11 +360,12 @@ function renderChannels() {
     const run = (fn, ok) => async () => { try { await fn(); if (ok) toast(ok); await load(); } catch (e) { toast(e.message); } };
     return el('div', { className: 'card' },
       el('h2', {}, b.name),
-      el('div', { className: 'row' }, field('name', 'Brand name'), field('voice', 'How captions should sound', 'textarea'), field('link', 'Link for YouTube descriptions'),
-        el('div', {}, el('button', { onclick: run(() => api('brands', draft), 'Saved') }, 'Save'))),
+      el('details', {}, el('summary', {}, 'Brand name, caption tone and link'),
+        el('div', { className: 'row' }, field('name', 'Brand name'), field('voice', 'How captions should sound', 'textarea'), field('link', 'Link for YouTube descriptions'),
+          el('div', {}, el('button', { onclick: run(() => api('brands', draft), 'Saved') }, 'Save')))),
       state.channels.filter((c) => c.brand_id === b.id).map((c) => el('div', { className: 'row' },
         el('div', { className: 'line' },
-          el('span', { className: 'name' }, badge(c), el('strong', {}, c.name), el('span', { className: 'mute' }, `${c.past} past posts read`)),
+          el('span', { className: 'name' }, badge(c), el('strong', {}, c.name), el('span', { className: 'mute' }, c.platform === 'facebook' ? 'Posts when Instagram does' : `${c.past} past posts read`)),
           el('span', {},
             el('select', { onchange: (e) => run(() => api(`channels/${c.id}`, { per_day: Number(e.target.value) }, 'PATCH'), 'Saved')() },
               [[0.5, 'Every 2 days'], [1, '1 a day'], [2, '2 a day'], [3, '3 a day']].map(([v, t]) => el('option', { value: v, selected: c.per_day === v }, t))),
@@ -310,8 +374,9 @@ function renderChannels() {
         c.error && el('div', { className: 'bad' }, c.error))),
       el('div', { className: 'row line' },
         el('a', { href: `/auth/youtube?brand=${b.id}` }, '+ Connect YouTube'),
-        el('button', { onclick: (e) => { const f = e.target.closest('.card').querySelector('.igform'); f.hidden = !f.hidden; } }, '+ Connect Instagram')),
-      instagramForm(b));
+        el('button', { onclick: (e) => { const f = e.target.closest('.card').querySelector('.igform'); f.hidden = !f.hidden; } }, '+ Connect Instagram'),
+        el('button', { onclick: (e) => { const f = e.target.closest('.card').querySelector('.fbform'); f.hidden = !f.hidden; } }, '+ Connect Facebook Page (beta)')),
+      instagramForm(b), facebookForm(b));
   }));
 }
 
@@ -320,10 +385,8 @@ $('#login').addEventListener('submit', async (e) => {
   e.preventDefault();
   try { await api('login', { password: $('#password').value }); await load(); } catch (err) { toast(err.message); }
 });
-document.querySelectorAll('nav button').forEach((b) => b.addEventListener('click', () => {
-  document.querySelectorAll('nav button').forEach((x) => x.classList.toggle('on', x === b));
-  for (const id of ['upload', 'queue', 'channels']) $('#' + id).hidden = id !== b.dataset.tab;
-}));
+document.querySelectorAll('nav button').forEach((b) => b.addEventListener('click', () => go(b.dataset.tab)));
+$('#new').addEventListener('click', () => go('upload'));
 $('#files').addEventListener('change', (e) => { addFiles(e.target.files); e.target.value = ''; });
 const drop = $('#drop');
 drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });

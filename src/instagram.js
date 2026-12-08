@@ -6,7 +6,7 @@ const G = 'https://graph.facebook.com/v26.0';
 const NEVER = 4102444800000; // these tokens do not expire (year 2100 placeholder)
 
 // only needed if the Meta app has "Require app secret" switched on
-async function proof(env, token) {
+export async function proof(env, token) {
   if (!env.META_APP_SECRET) return {};
   const enc = new TextEncoder();
   const key = await crypto.subtle.importKey('raw', enc.encode(env.META_APP_SECRET), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
@@ -68,13 +68,14 @@ export async function publish(env, channel, containerId) {
 
 export async function history(env, channel) {
   const token = await tokenOf(env, channel);
-  const media = await get(env, token, `${channel.external_id}/media`, { fields: 'id,caption,media_type,timestamp', limit: '25' });
+  const media = await get(env, token, `${channel.external_id}/media`, { fields: 'id,caption,media_type,timestamp,like_count,comments_count,permalink', limit: '25' });
   return Promise.all((media.data || []).map(async (m) => {
     let views = null;
     if (m.media_type === 'VIDEO') {
       const ins = await get(env, token, `${m.id}/insights`, { metric: 'views' }).catch(() => null);
       views = ins?.data?.[0]?.values?.[0]?.value ?? null;
     }
-    return { id: m.id, at: Date.parse(m.timestamp), views, scheduled: 0, title: (m.caption || '').slice(0, 80) };
+    return { id: m.id, at: Date.parse(m.timestamp), views, scheduled: 0, title: (m.caption || '').slice(0, 80),
+      likes: m.like_count ?? null, comments: m.comments_count ?? null, url: m.permalink || null };
   }));
 }
