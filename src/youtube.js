@@ -1,0 +1,92 @@
+import { call, encrypt, decrypt, HttpError } from './util.js';
+
+const API = 'https://www.googleapis.com/youtube/v3';
+const SCOPES = 'https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly';
+
+export const authUrl = (env, redirect, state) =>
+  'https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({
+    client_id: env.GOOGLE_CLIENT_ID, redirect_uri: redirect, response_type: 'code', scope: SCOPES,
+    access_type: 'offline', prompt: 'consent select_account', state,
+  });
+
+const token = (env, params) => call('https://oauth2.googleapis.com/token', {
+  method: 'POST',
+  headers: { 'content-type': 'application/x-www-form-urlencoded' },
+  body: new URLSearchParams({ client_id: env.GOOGLE_CLIENT_ID, client_secret: env.GOOGLE_CLIENT_SECRET, ...params }),
+});
+
+export async function connect(env, code, redirect, brandId) {
+  const t = await token(env, { code, redirect_uri: redirect, grant_type: 'authorization_code' });
+  if (!t.refresh_token) throw new HttpError(400, 'Google did not return a refresh token. Remove the app at myaccount.google.com/permissions and connect again.');
+  const me = await call(`${API}/channels?part=snippet&mine=true`, { headers: { authorization: `Bearer ${t.access_token}` } });
+  const ch = me.items?.[0];
+  if (!ch) throw new HttpError(400, 'No YouTube channel found on that account.');
+  await env.DB.prepare(
+    `INSERT INTO channels (brand_id, platform, external_id, name, tokens, expires_at) VALUES (?, 'youtube', ?, ?, ?, ?)
+     ON CONFLICT(platform, external_id) DO UPDATE SET brand_id=excluded.brand_id, name=excluded.name, tokens=excluded.tokens, expires_at=excluded.expires_at, error=NULL`
+  ).bind(brandId, ch.id, ch.snippet.title, await encrypt(env, { access: t.access_token, refresh: t.refresh_token }),
+    Date.now() + t.expires_in * 1000).run();
+}
+
+async function accessToken(env, channel) {
+  const t = await decrypt(env, channel.tokens);
+  if (channel.expires_at > Date.now() + 120000) return t.access;
+  const fresh = await token(env, { refresh_token: t.refresh, grant_type: 'refresh_token' });
+  channel.tokens = await encrypt(env, { access: fresh.access_token, refresh: t.refresh });
+  channel.expires_at = Date.now() + fresh.expires_in * 1000;
+  await env.DB.prepare('UPDATE channels SET tokens=?, expires_at=? WHERE id=?').bind(channel.tokens, channel.expires_at, channel.id).run();
+  return fresh.access_token;
+}
+
+// Starts a resumable upload. The browser then PUTs the file straight to YouTube.
+export async function startUpload(env, channel, origin, v) {
+  const res = await fetch('https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status', {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${await accessToken(env, channel)}`,
+      'content-type': 'application/json; charset=UTF-8',
+      'x-upload-content-length': String(v.size),
+      'x-upload-content-type': v.type || 'video/mp4',
+      origin,
+    },
+    body: JSON.stringify({
+      snippet: { title: v.title, description: v.description, categoryId: '22' },
+      status: {
+        privacyStatus: 'private', // required for publishAt; YouTube makes it public at that time
+        publishAt: new Date(v.publishAt).toISOString(),
+        selfDeclaredMadeForKids: !!v.madeForKids,
+        containsSyntheticMedia: !!v.synthetic,
+      },
+    }),
+  });
+  const url = res.headers.get('location');
+  if (!res.ok || !url) {
+    const body = await res.json().catch(() => ({}));
+    throw new HttpError(502, 'YouTube refused the upload: ' + (body.error?.message || res.status));
+  }
+  return url;
+}
+
+export async function history(env, channel) {
+  const auth = { headers: { authorization: `Bearer ${await accessToken(env, channel)}` } };
+  const me = await call(`${API}/channels?part=contentDetails&mine=true`, auth);
+  const list = me.items?.[0]?.contentDetails?.relatedPlaylists?.uploads;
+  if (!list) return [];
+  const items = await call(`${API}/playlistItems?part=contentDetails&maxResults=50&playlistId=${list}`, auth)
+    .catch((e) => { if (e.message.startsWith('404')) return { items: [] }; throw e; });
+  const ids = (items.items || []).map((i) => i.contentDetails.videoId);
+  if (!ids.length) return [];
+  const videos = await call(`${API}/videos?part=snippet,statistics,status&id=${ids.join(',')}`, auth);
+  return (videos.items || []).flatMap((v) => {
+    const { privacyStatus, publishAt } = v.status;
+    const scheduled = privacyStatus === 'private' && publishAt && Date.parse(publishAt) > Date.now();
+    if (!scheduled && privacyStatus !== 'public') return [];
+    return [{
+      id: v.id,
+      at: Date.parse(scheduled ? publishAt : v.snippet.publishedAt),
+      views: scheduled ? null : Number(v.statistics?.viewCount ?? 0),
+      scheduled: scheduled ? 1 : 0,
+      title: v.snippet.title,
+    }];
+  });
+}

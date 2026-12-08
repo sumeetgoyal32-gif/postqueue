@@ -1,0 +1,345 @@
+const $ = (s) => document.querySelector(s);
+let state = { brands: [], channels: [], posts: [] };
+let videos = [];
+
+// builds DOM nodes; text is always set as text, never as HTML
+function el(tag, props = {}, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
+    else if (k in n) n[k] = v;
+    else n.setAttribute(k, v);
+  }
+  n.append(...kids.flat().filter((c) => c != null && c !== false));
+  return n;
+}
+
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg; t.hidden = false;
+  clearTimeout(t.timer); t.timer = setTimeout(() => (t.hidden = true), 6000);
+}
+
+async function api(path, body, method = body ? 'POST' : 'GET') {
+  const raw = body instanceof Blob;
+  const res = await fetch('/api/' + path, {
+    method,
+    headers: { 'x-app': '1', ...(body && !raw ? { 'content-type': 'application/json' } : {}) },
+    body: raw ? body : body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && path !== 'login') showLogin();
+  if (!res.ok) throw new Error(data.error?.message || data.error || `Error ${res.status}`);
+  return data;
+}
+
+const fmt = (t) => new Date(t).toLocaleString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+const toInput = (t) => (Number.isFinite(t) ? new Date(t - new Date(t).getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '');
+const channel = (id) => state.channels.find((c) => c.id === id);
+const brand = (id) => state.brands.find((b) => b.id === id);
+const label = (c) => `${brand(c.brand_id)?.name} · ${c.platform === 'youtube' ? 'YouTube' : 'Instagram'} · ${c.name}`;
+
+const badge = (c) => el('span', { className: `badge ${c.platform}`, title: c.platform === 'youtube' ? 'YouTube' : 'Instagram' }, c.platform === 'youtube' ? 'YT' : 'IG');
+const who = (c) => el('span', { className: 'name' }, badge(c), el('span', {}, el('strong', {}, c.name), el('span', { className: 'mute' }, ` · ${brand(c.brand_id)?.name}`)));
+
+function showLogin() { $('#app').hidden = true; $('#login').hidden = false; }
+
+async function load() {
+  state = await api('state');
+  $('#login').hidden = true; $('#app').hidden = false;
+  renderVideos(); renderQueue(); renderChannels();
+}
+
+/* ---------- upload ---------- */
+function addFiles(files) {
+  for (const file of files) {
+    if (!/\.(mp4|mov)$/i.test(file.name)) { toast(`${file.name}: use MP4 or MOV`); continue; }
+    videos.push({ key: crypto.randomUUID(), file, src: URL.createObjectURL(file), note: '', picked: new Set(), rows: null, madeForKids: false, synthetic: false });
+  }
+  renderVideos();
+}
+
+function renderVideos() {
+  $('#actions').hidden = !videos.length;
+  $('#go').hidden = !videos.some((v) => v.rows?.some((r) => r.status !== 'done'));
+  $('#plan').hidden = videos.every((v) => v.rows);
+  $('#videos').replaceChildren(...videos.map(videoCard));
+}
+
+function videoCard(v) {
+  const chips = state.channels.map((c) => el('span', {
+    className: 'chip' + (v.picked.has(c.id) ? ' on' : ''),
+    onclick: () => { if (v.rows?.some((r) => r.status === 'done')) return toast('Already scheduled. Remove it and add it again to post elsewhere.'); v.picked.has(c.id) ? v.picked.delete(c.id) : v.picked.add(c.id); v.rows = null; renderVideos(); },
+  }, badge(c), `${brand(c.brand_id)?.name} · ${c.name}`));
+  const platforms = [...v.picked].map((id) => channel(id)?.platform);
+  const repeated = ['youtube', 'instagram'].some((p) => platforms.filter((x) => x === p).length > 1);
+  const check = (key, text) => el('label', { className: 'mute' },
+    el('input', { type: 'checkbox', checked: v[key], onchange: (e) => (v[key] = e.target.checked) }), ' ' + text);
+
+  return el('div', { className: 'card video' },
+    el('video', { src: v.src, muted: true, preload: 'metadata', controls: true }),
+    el('div', {},
+      el('div', { className: 'line' }, el('strong', {}, v.file.name),
+        el('button', { onclick: () => { videos = videos.filter((x) => x !== v); renderVideos(); } }, 'Remove')),
+      el('div', { className: 'chips' }, chips.length ? chips : el('span', { className: 'mute' }, 'Connect an account in the Channels tab first.')),
+      repeated && el('div', { className: 'warn' }, 'Same file on two accounts of one platform: usually only one copy gets recommended. Use a different edit.'),
+      el('input', { type: 'text', placeholder: 'Optional: what is this video about?', value: v.note, oninput: (e) => (v.note = e.target.value) }),
+      platforms.includes('youtube') && el('div', { className: 'line' }, check('madeForKids', 'Made for kids'), check('synthetic', 'Realistic AI / altered content')),
+      (v.rows || []).map((r) => rowView(r))));
+}
+
+function rowView(r) {
+  const c = channel(r.channelId);
+  const done = r.status === 'done';
+  return el('div', { className: 'row' },
+    el('div', { className: 'line' }, who(c),
+      el('span', { className: r.status === 'error' ? 'bad' : done ? 'ok' : 'mute' }, r.message || '')),
+    c.platform === 'youtube' && el('input', { type: 'text', maxLength: 100, value: r.title, placeholder: 'Title', disabled: done, oninput: (e) => (r.title = e.target.value) }),
+    el('textarea', { rows: 4, value: r.caption, placeholder: c.platform === 'youtube' ? 'Description' : 'Caption', disabled: done, oninput: (e) => (r.caption = e.target.value) }),
+    el('div', { className: 'line' },
+      el('input', { type: 'datetime-local', value: toInput(r.publishAt), disabled: done, onchange: (e) => (r.publishAt = new Date(e.target.value).getTime()) }),
+      el('span', { className: 'mute' }, r.reason)));
+}
+
+const base64 = (blob) => new Promise((ok, no) => {
+  const f = new FileReader();
+  f.onload = () => ok(f.result.split(',')[1]); f.onerror = no; f.readAsDataURL(blob);
+});
+
+// small videos go to the AI whole (picture + sound); larger ones as a few still frames
+async function videoParts(v) {
+  if (v.file.size <= 14e6) return [{ inline_data: { mime_type: v.file.type || 'video/mp4', data: await base64(v.file) } }];
+  const video = el('video', { src: v.src, muted: true, preload: 'auto' });
+  const once = (name) => new Promise((ok, no) => {
+    const timer = setTimeout(no, 8000);
+    video.addEventListener(name, () => { clearTimeout(timer); ok(); }, { once: true });
+  });
+  await once('loadeddata');
+  const canvas = el('canvas', { width: 360, height: Math.round((360 * video.videoHeight) / video.videoWidth) || 640 });
+  const parts = [];
+  for (let i = 0; i < 6; i++) {
+    const seeked = once('seeked');
+    video.currentTime = (video.duration * (i + 0.5)) / 6;
+    await seeked;
+    canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+    parts.push({ inline_data: { mime_type: 'image/jpeg', data: canvas.toDataURL('image/jpeg', 0.7).split(',')[1] } });
+  }
+  return parts;
+}
+
+async function captions(v, ids) {
+  const targets = ids.map((id) => {
+    const c = channel(id); const b = brand(c.brand_id);
+    return { id, platform: c.platform, account: c.name, brand: b.name, voice: b.voice, link: b.link };
+  });
+  const prompt = `Write social post copy for this short vertical video, once for each target.
+File name: ${v.file.name}
+Creator's note: ${v.note || '(none)'}
+Targets: ${JSON.stringify(targets)}
+Rules: use only facts visible or audible in the video or the note; never invent offers, prices, rates, rewards or results.
+YouTube: "title" under 90 characters, "caption" is a 2-3 line description ending with 3 hashtags.
+Instagram: "title" empty, "caption" has a hook first line, 2-3 short lines, a call to action and 3-5 relevant hashtags.
+Add the brand link only to YouTube descriptions; on Instagram say "link in bio" if the brand has a link.
+Return JSON: {"posts":[{"id":number,"title":string,"caption":string}]}`;
+  const res = await api('ai', {
+    contents: [{ parts: [...(await videoParts(v)), { text: prompt }] }],
+    generationConfig: { responseMimeType: 'application/json' },
+  });
+  const text = res.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '';
+  return JSON.parse(text).posts;
+}
+
+async function plan() {
+  const fresh = videos.filter((v) => !v.rows);
+  if (fresh.some((v) => !v.picked.size)) return toast('Pick at least one account for every video.');
+  const button = $('#plan');
+  button.disabled = true; button.textContent = 'Working…';
+  try {
+    const held = videos.flatMap((v) => (v.rows || []).filter((r) => r.status !== 'done').map((r) => ({ channelId: r.channelId, at: r.publishAt })));
+    const slots = await api('suggest', { items: fresh.map((v) => ({ key: v.key, channelIds: [...v.picked] })), held });
+    for (const v of fresh) {
+      let written = []; let failed = '';
+      try { written = await captions(v, [...v.picked]); } catch (e) { failed = `Captions not generated (${e.message}). Type them in.`; }
+      v.rows = slots.filter((s) => s.key === v.key).map((s) => {
+        const w = written.find((x) => Number(x.id) === s.channelId) || {};
+        return { ...s, title: w.title || v.file.name.replace(/\.\w+$/, ''), caption: w.caption || '', status: '', message: failed };
+      });
+      renderVideos();
+    }
+  } catch (e) { toast(e.message); }
+  button.disabled = false; button.textContent = 'Write captions and pick times';
+}
+
+async function uploadYouTube(v, r, progress) {
+  const { postId, uploadUrl } = await api('youtube/session', {
+    channelId: r.channelId, title: r.title, description: r.caption, publishAt: r.publishAt, fileName: v.file.name,
+    size: v.file.size, type: v.file.type, madeForKids: v.madeForKids, synthetic: v.synthetic,
+  });
+  try {
+    const video = await new Promise((ok, no) => {
+      const x = new XMLHttpRequest();
+      x.open('PUT', uploadUrl);
+      x.upload.onprogress = (e) => progress(e.loaded / e.total);
+      x.onload = () => (x.status < 300 ? ok(JSON.parse(x.responseText)) : no(new Error(`YouTube upload failed (${x.status})`)));
+      x.onerror = () => no(new Error('Connection lost during upload'));
+      x.send(v.file);
+    });
+    await api('youtube/done', { postId, videoId: video.id });
+  } catch (e) {
+    await api('youtube/done', { postId, error: e.message }).catch(() => {});
+    throw new Error(e.message + '. Check YouTube Studio before retrying.');
+  }
+}
+
+// one upload per file, shared by every Instagram account that uses it
+async function uploadMedia(v, progress) {
+  if (v.mediaKey) return v.mediaKey;
+  const SIZE = 10 * 1024 * 1024;
+  const { key, uploadId } = await api('media/start', { name: v.file.name, type: v.file.type });
+  const parts = [];
+  for (let i = 0; i * SIZE < v.file.size; i++) {
+    const q = new URLSearchParams({ key, uploadId, n: i + 1 });
+    parts.push(await api('media/part?' + q, v.file.slice(i * SIZE, (i + 1) * SIZE), 'PUT'));
+    progress(Math.min(1, ((i + 1) * SIZE) / v.file.size));
+  }
+  await api('media/complete', { key, uploadId, parts });
+  return (v.mediaKey = key);
+}
+
+async function scheduleAll() {
+  $('#go').disabled = true;
+  $('#result')?.remove();
+  for (const v of videos) {
+    for (const r of v.rows || []) {
+      if (r.status === 'done') continue;
+      const c = channel(r.channelId);
+      const say = (status, message) => { r.status = status; r.message = message; renderVideos(); };
+      let shown = -1;
+      const progress = (p) => { const n = Math.round(p * 100); if (n >= shown + 5 || n === 100) { shown = n; say('busy', `Uploading ${n}%`); } };
+      try {
+        if (!(r.publishAt >= Date.now() + 15 * 60000)) throw new Error('Time must be at least 15 minutes ahead');
+        say('busy', 'Uploading…');
+        if (c.platform === 'youtube') await uploadYouTube(v, r, progress);
+        else {
+          if (v.file.size > 300e6) throw new Error('Instagram Reels must be under 300 MB');
+          const key = await uploadMedia(v, progress);
+          await api('instagram/schedule', { channelId: r.channelId, key, caption: r.caption, publishAt: r.publishAt, fileName: v.file.name });
+        }
+        say('done', `Scheduled for ${fmt(r.publishAt)}`);
+      } catch (e) { say('error', e.message); }
+    }
+  }
+  $('#go').disabled = false;
+  const rows = videos.flatMap((v) => v.rows || []);
+  const bad = rows.filter((r) => r.status === 'error');
+  $('#actions').before(el('div', { id: 'result', className: 'card ' + (bad.length ? 'bad' : 'ok') },
+    el('strong', {}, `${rows.length - bad.length} scheduled, ${bad.length} failed.`),
+    bad.map((r) => el('div', {}, `${label(channel(r.channelId))}: ${r.message}`))));
+  $('#result').scrollIntoView({ block: 'center' });
+  state = await api('state');
+  renderVideos(); renderQueue(); renderChannels();
+}
+
+/* ---------- queue ---------- */
+const STATUS = {
+  uploading: 'Upload not finished', scheduled: 'Queued', preparing: 'Preparing', processing: 'Instagram is processing', publishing: 'Publishing',
+  handed: 'Scheduled on YouTube', published: 'Published', failed: 'Failed', check: 'Check the app before retrying',
+};
+
+function renderQueue() {
+  $('#runway').replaceChildren(...state.channels.map((c) => {
+    const days = c.runs_out ? Math.ceil((c.runs_out - Date.now()) / 86400000) : 0;
+    const tone = days < 3 ? 'bad' : days < 7 ? 'warn' : 'ok';
+    return el('div', { className: 'card' }, who(c),
+      el('div', { className: 'count' }, String(c.queued), el('small', {}, 'queued')),
+      el('div', { className: 'mute' }, c.runs_out ? `Last on ${fmt(c.runs_out)}` : 'Nothing queued'),
+      el('div', {}, el('span', { className: `pill ${tone}` }, days < 3 ? 'Add a video now' : `Next video within ${days} days`)));
+  }));
+  if (!state.channels.length) $('#runway').replaceChildren(el('div', { className: 'card empty' }, 'Connect an account in the Channels tab.'));
+  $('#posts').replaceChildren(el('h2', {}, 'Posts'), ...state.posts.map((p) => {
+    const c = channel(p.channel_id);
+    const movable = c?.platform === 'instagram' && ['scheduled', 'failed', 'check'].includes(p.status);
+    const when = el('input', { type: 'datetime-local', value: toInput(p.publish_at) });
+    const act = (path, body) => async () => { try { await api(`posts/${p.id}/${path}`, body?.() || {}); await load(); } catch (e) { toast(e.message); } };
+    const tone = ['failed', 'check'].includes(p.status) ? 'bad' : p.status === 'published' ? 'ok' : ['preparing', 'processing', 'publishing', 'uploading'].includes(p.status) ? 'warn' : '';
+    return el('div', { className: 'card post' },
+      el('div', { className: 'line' }, el('strong', {}, p.title || p.file_name), el('span', { className: `pill ${tone}` }, STATUS[p.status] || p.status)),
+      el('div', { className: 'line' }, c ? who(c) : el('span', { className: 'mute' }, 'disconnected'), el('span', { className: 'mute' }, fmt(p.publish_at))),
+      p.error && el('div', { className: 'bad' }, p.error),
+      el('div', { className: 'line' },
+        movable && el('span', {}, when, ' ', el('button', { onclick: act('reschedule', () => ({ publishAt: new Date(when.value).getTime() })) }, 'Move / retry')),
+        p.status === 'handed' && el('a', { href: `https://studio.youtube.com/video/${p.external_id}/edit`, target: '_blank', rel: 'noopener' }, 'Edit in YouTube Studio'),
+        !['published', 'handed', 'preparing', 'publishing'].includes(p.status) && el('button', { onclick: () => confirm('Remove this from the queue?') && act('cancel')() }, 'Remove')));
+  }));
+  if (!state.posts.length) $('#posts').append(el('div', { className: 'card empty' }, 'Nothing scheduled yet. Add videos in the Upload tab.'));
+}
+
+/* ---------- channels ---------- */
+function instagramForm(b) {
+  const token = el('input', { type: 'password', placeholder: 'Paste the access token from Meta', autocomplete: 'off' });
+  const username = el('input', { type: 'text', placeholder: 'Instagram username' });
+  const accountId = el('input', { type: 'text', placeholder: 'Account ID (only if the app asks for it)' });
+  const save = el('button', { className: 'primary', onclick: async () => {
+    save.disabled = true;
+    try {
+      const r = await api('instagram/connect', { brandId: b.id, token: token.value, username: username.value, accountId: accountId.value });
+      toast(`${r.name} connected`);
+      await load();
+    } catch (e) { toast(e.message); save.disabled = false; }
+  } }, 'Connect');
+  return el('div', { className: 'row igform', hidden: true }, username, token, accountId, el('div', {}, save));
+}
+
+function renderChannels() {
+  $('#brands').replaceChildren(...state.brands.map((b) => {
+    const draft = { ...b };
+    const field = (key, placeholder, tag = 'input') => el(tag, { ...(tag === 'input' ? { type: 'text' } : { rows: 2 }), value: b[key], placeholder, oninput: (e) => (draft[key] = e.target.value) });
+    const run = (fn, ok) => async () => { try { await fn(); if (ok) toast(ok); await load(); } catch (e) { toast(e.message); } };
+    return el('div', { className: 'card' },
+      el('h2', {}, b.name),
+      el('div', { className: 'row' }, field('name', 'Brand name'), field('voice', 'How captions should sound', 'textarea'), field('link', 'Link for YouTube descriptions'),
+        el('div', {}, el('button', { onclick: run(() => api('brands', draft), 'Saved') }, 'Save'))),
+      state.channels.filter((c) => c.brand_id === b.id).map((c) => el('div', { className: 'row' },
+        el('div', { className: 'line' },
+          el('span', { className: 'name' }, badge(c), el('strong', {}, c.name), el('span', { className: 'mute' }, `${c.past} past posts read`)),
+          el('span', {},
+            el('select', { onchange: (e) => run(() => api(`channels/${c.id}`, { per_day: Number(e.target.value) }, 'PATCH'), 'Saved')() },
+              [[0.5, 'Every 2 days'], [1, '1 a day'], [2, '2 a day'], [3, '3 a day']].map(([v, t]) => el('option', { value: v, selected: c.per_day === v }, t))),
+            ' ', el('button', { onclick: run(() => api(`channels/${c.id}/sync`, {}), 'Stats refreshed') }, 'Refresh stats'),
+            ' ', el('button', { onclick: () => confirm(`Disconnect ${c.name}?`) && run(() => api(`channels/${c.id}`, undefined, 'DELETE'))() }, 'Disconnect'))),
+        c.error && el('div', { className: 'bad' }, c.error))),
+      el('div', { className: 'row line' },
+        el('a', { href: `/auth/youtube?brand=${b.id}` }, '+ Connect YouTube'),
+        el('button', { onclick: (e) => { const f = e.target.closest('.card').querySelector('.igform'); f.hidden = !f.hidden; } }, '+ Connect Instagram')),
+      instagramForm(b));
+  }));
+}
+
+/* ---------- wiring ---------- */
+$('#login').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try { await api('login', { password: $('#password').value }); await load(); } catch (err) { toast(err.message); }
+});
+document.querySelectorAll('nav button').forEach((b) => b.addEventListener('click', () => {
+  document.querySelectorAll('nav button').forEach((x) => x.classList.toggle('on', x === b));
+  for (const id of ['upload', 'queue', 'channels']) $('#' + id).hidden = id !== b.dataset.tab;
+}));
+$('#files').addEventListener('change', (e) => { addFiles(e.target.files); e.target.value = ''; });
+const drop = $('#drop');
+drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
+drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); addFiles(e.dataTransfer.files); });
+$('#plan').addEventListener('click', plan);
+$('#go').addEventListener('click', scheduleAll);
+$('#clear').addEventListener('click', () => { videos = []; $('#result')?.remove(); renderVideos(); });
+$('#newbrand').addEventListener('click', async () => {
+  const name = prompt('Brand name');
+  if (name) { await api('brands', { name }); await load(); }
+});
+window.addEventListener('beforeunload', (e) => { if ($('#go').disabled) e.preventDefault(); });
+
+const params = new URLSearchParams(location.search);
+if (params.get('error')) toast(params.get('error'));
+if (params.get('connected')) toast(`${params.get('connected')} account connected`);
+if (location.search) history.replaceState(null, '', '/');
+load().catch(() => showLogin());

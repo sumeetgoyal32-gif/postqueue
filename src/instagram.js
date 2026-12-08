@@ -1,0 +1,80 @@
+// Instagram API with Unified Login: a token generated in the Meta dashboard,
+// used against graph.facebook.com.
+import { call, encrypt, decrypt, HttpError } from './util.js';
+
+const G = 'https://graph.facebook.com/v26.0';
+const NEVER = 4102444800000; // these tokens do not expire (year 2100 placeholder)
+
+// only needed if the Meta app has "Require app secret" switched on
+async function proof(env, token) {
+  if (!env.META_APP_SECRET) return {};
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey('raw', enc.encode(env.META_APP_SECRET), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, enc.encode(token)));
+  return { appsecret_proof: [...mac].map((b) => b.toString(16).padStart(2, '0')).join('') };
+}
+
+async function get(env, token, path, params = {}) {
+  return call(`${G}/${path}?` + new URLSearchParams({ ...params, ...(await proof(env, token)) }), {
+    headers: { authorization: `Bearer ${token}` },
+  });
+}
+
+async function post(env, token, path, params) {
+  return call(`${G}/${path}`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ ...params, ...(await proof(env, token)) }),
+  });
+}
+
+export async function connect(env, { token, brandId, username, accountId }) {
+  token = String(token || '').trim();
+  if (token.length < 20) throw new HttpError(400, 'Paste the whole access token');
+  let accounts;
+  try {
+    accounts = accountId
+      ? [await get(env, token, String(accountId).replace(/\D/g, ''), { fields: 'id,username' })]
+      : (await get(env, token, 'me/assigned_instagram_accounts', { fields: 'id,username' })).data || [];
+  } catch (e) {
+    throw new HttpError(400, 'Meta rejected the token. ' + e.message);
+  }
+  const wanted = String(username || '').trim().replace(/^@/, '').toLowerCase();
+  if (wanted) accounts = accounts.filter((a) => a.username?.toLowerCase() === wanted);
+  if (!accounts.length) throw new HttpError(400, 'No matching Instagram account for this token. Check the username, or enter the account ID.');
+  if (accounts.length > 1) throw new HttpError(400, `This token covers several accounts: ${accounts.map((a) => a.username).join(', ')}. Type the username you want.`);
+  const [a] = accounts;
+  await env.DB.prepare(
+    `INSERT INTO channels (brand_id, platform, external_id, name, tokens, expires_at) VALUES (?, 'instagram', ?, ?, ?, ?)
+     ON CONFLICT(platform, external_id) DO UPDATE SET brand_id=excluded.brand_id, name=excluded.name, tokens=excluded.tokens, expires_at=excluded.expires_at, error=NULL, synced_at=0`
+  ).bind(brandId, String(a.id), a.username || String(a.id), await encrypt(env, { access: token }), NEVER).run();
+  return { name: a.username };
+}
+
+const tokenOf = async (env, channel) => (await decrypt(env, channel.tokens)).access;
+
+export async function createReel(env, channel, videoUrl, caption) {
+  const r = await post(env, await tokenOf(env, channel), `${channel.external_id}/media`, { media_type: 'REELS', video_url: videoUrl, caption });
+  return r.id;
+}
+
+export const containerStatus = async (env, channel, id) =>
+  get(env, await tokenOf(env, channel), id, { fields: 'status_code,status' });
+
+export async function publish(env, channel, containerId) {
+  const r = await post(env, await tokenOf(env, channel), `${channel.external_id}/media_publish`, { creation_id: containerId });
+  return r.id;
+}
+
+export async function history(env, channel) {
+  const token = await tokenOf(env, channel);
+  const media = await get(env, token, `${channel.external_id}/media`, { fields: 'id,caption,media_type,timestamp', limit: '25' });
+  return Promise.all((media.data || []).map(async (m) => {
+    let views = null;
+    if (m.media_type === 'VIDEO') {
+      const ins = await get(env, token, `${m.id}/insights`, { metric: 'views' }).catch(() => null);
+      views = ins?.data?.[0]?.values?.[0]?.value ?? null;
+    }
+    return { id: m.id, at: Date.parse(m.timestamp), views, scheduled: 0, title: (m.caption || '').slice(0, 80) };
+  }));
+}

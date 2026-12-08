@@ -1,0 +1,22 @@
+name = "postqueue"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+
+[assets]
+directory = "./public"
+
+[triggers]
+crons = ["* * * * *"]
+
+[vars]
+TZ_OFFSET_MIN = "330"                    # IST
+GEMINI_MODEL = "gemini-3.5-flash-lite"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "postqueue"
+database_id = "PASTE_DATABASE_ID_HERE"
+
+[[r2_buckets]]
+binding = "MEDIA"
+bucket_name = "postqueue-media"

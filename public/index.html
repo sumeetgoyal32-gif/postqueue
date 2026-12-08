@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PostQueue</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<form id="login" hidden>
+  <h1>PostQueue</h1>
+  <input type="password" id="password" placeholder="Your app password" autocomplete="current-password" required>
+  <button>Sign in</button>
+</form>
+<div id="app" hidden>
+  <header>
+    <h1>PostQueue</h1>
+    <nav>
+      <button data-tab="upload" class="on">Upload</button>
+      <button data-tab="queue">Queue</button>
+      <button data-tab="channels">Channels</button>
+    </nav>
+  </header>
+  <main>
+    <section id="upload">
+      <label id="drop">
+        <input type="file" id="files" accept="video/mp4,video/quicktime" multiple hidden>
+        <strong>Drop videos here</strong><span>or click to choose. MP4 or MOV, several at once.</span>
+      </label>
+      <div id="videos"></div>
+      <div id="actions" hidden>
+        <button id="plan" class="primary">Write captions and pick times</button>
+        <button id="go" class="primary" hidden>Schedule all</button>
+        <button id="clear">Clear</button>
+      </div>
+    </section>
+    <section id="queue" hidden>
+      <div id="runway" class="grid"></div>
+      <div id="posts"></div>
+    </section>
+    <section id="channels" hidden><div id="brands"></div><button id="newbrand">Add a brand</button></section>
+  </main>
+</div>
+<div id="toast" role="status" hidden></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

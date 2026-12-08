@@ -1,0 +1,112 @@
+// Runs every minute: publishes due Reels and refreshes stats.
+import * as ig from './instagram.js';
+import * as yt from './youtube.js';
+import { sign } from './util.js';
+
+const MIN = 60000;
+const PREP = 10 * MIN;          // create the container this long before publish time
+const TOO_LATE = 6 * 60 * MIN;  // never publish something this stale
+
+export async function mediaUrl(env, origin, key) {
+  const exp = Date.now() + 6 * 60 * MIN;
+  return `${origin}/media/${key}?exp=${exp}&sig=${await sign(env, `media:${key}:${exp}`)}`;
+}
+
+const set = (env, id, fields) => {
+  const keys = Object.keys(fields);
+  return env.DB.prepare(`UPDATE posts SET ${keys.map((k) => k + '=?').join(', ')}, updated_at=? WHERE id=?`)
+    .bind(...keys.map((k) => fields[k]), Date.now(), id).run();
+};
+
+// move a post from one state to another only if nobody else already did
+const claim = async (env, id, from, to) =>
+  (await env.DB.prepare('UPDATE posts SET status=?, updated_at=? WHERE id=? AND status=?').bind(to, Date.now(), id, from).run()).meta.changes === 1;
+
+export async function releaseMedia(env, key) {
+  if (!key) return;
+  const row = await env.DB.prepare("SELECT COUNT(*) AS n FROM posts WHERE media_key=? AND status NOT IN ('published','cancelled')").bind(key).first();
+  if (!row.n) await env.MEDIA.delete(key);
+}
+
+async function step(env, post, now) {
+  const channel = await env.DB.prepare('SELECT * FROM channels WHERE id=?').bind(post.channel_id).first();
+  if (!channel) return set(env, post.id, { status: 'failed', error: 'Channel was disconnected' });
+  const origin = (await env.DB.prepare("SELECT value FROM settings WHERE key='origin'").first())?.value;
+
+  if (post.status === 'scheduled') {
+    if (now - post.publish_at > TOO_LATE) return set(env, post.id, { status: 'failed', error: 'Missed its time by over 6 hours. Pick a new time.' });
+    if (!(await claim(env, post.id, 'scheduled', 'preparing'))) return;
+    try {
+      const id = await ig.createReel(env, channel, await mediaUrl(env, origin, post.media_key), post.caption);
+      await set(env, post.id, { status: 'processing', container_id: id, attempts: 0, error: null });
+    } catch (e) {
+      const attempts = post.attempts + 1;
+      await set(env, post.id, { status: attempts >= 5 ? 'failed' : 'scheduled', attempts, error: e.message });
+    }
+    return;
+  }
+
+  // processing
+  try {
+    const s = await ig.containerStatus(env, channel, post.container_id);
+    if (s.status_code === 'PUBLISHED') {
+      await set(env, post.id, { status: 'published', error: null });
+      return releaseMedia(env, post.media_key);
+    }
+    if (s.status_code === 'ERROR' || s.status_code === 'EXPIRED') {
+      return set(env, post.id, { status: 'failed', error: `Instagram could not process the video: ${s.status || s.status_code}` });
+    }
+    if (s.status_code !== 'FINISHED') {
+      if (now - post.publish_at > 60 * MIN) return set(env, post.id, { status: 'failed', error: 'Instagram was still processing after an hour' });
+      return;
+    }
+    if (now < post.publish_at) return;
+  } catch (e) {
+    if (now - post.publish_at > 60 * MIN) await set(env, post.id, { status: 'failed', error: e.message });
+    return;
+  }
+  if (!(await claim(env, post.id, 'processing', 'publishing'))) return;
+  try {
+    const id = await ig.publish(env, channel, post.container_id);
+    await set(env, post.id, { status: 'published', external_id: id, error: null });
+    await releaseMedia(env, post.media_key);
+  } catch (e) {
+    // a refusal is safe to retry by hand; a timeout may have posted, so never auto-retry it
+    await set(env, post.id, { status: e.api ? 'failed' : 'check', error: e.message });
+  }
+}
+
+export async function syncChannel(env, channel) {
+  const rows = await (channel.platform === 'youtube' ? yt : ig).history(env, channel);
+  const stmts = [env.DB.prepare('DELETE FROM history WHERE channel_id=? AND scheduled=1').bind(channel.id)];
+  for (const r of rows) {
+    stmts.push(env.DB.prepare(
+      `INSERT INTO history (channel_id, external_id, at, views, scheduled, title) VALUES (?,?,?,?,?,?)
+       ON CONFLICT(channel_id, external_id) DO UPDATE SET at=excluded.at, views=excluded.views, scheduled=excluded.scheduled, title=excluded.title`
+    ).bind(channel.id, r.id, r.at, r.views, r.scheduled, r.title));
+  }
+  stmts.push(env.DB.prepare('UPDATE channels SET synced_at=?, error=NULL WHERE id=?').bind(Date.now(), channel.id));
+  await env.DB.batch(stmts);
+  return rows.length;
+}
+
+export async function tick(env, now = Date.now()) {
+  // anything stuck mid-call (worker died) is surfaced, not repeated
+  await env.DB.prepare("UPDATE posts SET status='check', error='Interrupted while publishing' WHERE status='publishing' AND updated_at<?").bind(now - 10 * MIN).run();
+  await env.DB.prepare("UPDATE posts SET status='scheduled' WHERE status='preparing' AND updated_at<?").bind(now - 10 * MIN).run();
+  await env.DB.prepare("UPDATE posts SET status='published' WHERE status='handed' AND publish_at<?").bind(now).run(); // YouTube publishes these itself
+
+  const { results } = await env.DB.prepare(
+    `SELECT * FROM posts WHERE status='processing' OR (status='scheduled' AND publish_at<=?) ORDER BY publish_at LIMIT 6`
+  ).bind(now + PREP).all();
+  for (const post of results) await step(env, post, now);
+  if (results.length) return; // stay inside the free plan's per-run request limit
+
+  const channel = await env.DB.prepare('SELECT * FROM channels WHERE synced_at<? ORDER BY synced_at LIMIT 1').bind(now - 12 * 60 * MIN).first();
+  if (!channel) return;
+  try {
+    await syncChannel(env, channel);
+  } catch (e) {
+    await env.DB.prepare('UPDATE channels SET synced_at=?, error=? WHERE id=?').bind(now, e.message, channel.id).run();
+  }
+}
