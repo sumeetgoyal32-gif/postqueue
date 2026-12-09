@@ -283,7 +283,7 @@ Get the new files (`git pull`, or download again and copy over, keeping your `wr
 
 ## 🤝 Contributing
 
-Ideas, bug reports and new platforms are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md); to add a platform, follow [docs/ADD_A_PLATFORM.md](docs/ADD_A_PLATFORM.md) and open an **Add a platform** issue first. Wanted: TikTok, Bluesky, Threads, X, LinkedIn (some need paid API access: say so in the issue). Security problems: see [SECURITY.md](SECURITY.md). Releases are listed in [CHANGELOG.md](CHANGELOG.md).
+Ideas, bug reports and new platforms are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md); to add a platform, follow [docs/ADD_A_PLATFORM.md](docs/ADD_A_PLATFORM.md) and open an **Add a platform** issue first. Wanted: TikTok, Bluesky, Threads, X, LinkedIn (some need paid API access: say so in the issue), and the planned [comment-to-DM automation](docs/COMMENT_TO_DM.md) ("comment LINK, get the link in your DMs"). Security problems: see [SECURITY.md](SECURITY.md). Releases are listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 [MIT](LICENSE)
