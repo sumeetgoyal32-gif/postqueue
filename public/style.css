@@ -35,7 +35,7 @@ input[type=checkbox]{accent-color:var(--violet)}
 #app{display:grid;grid-template-columns:220px minmax(0,1fr);min-height:100vh}
 aside{background:var(--rail);color:#fff;padding:26px 14px;position:sticky;top:0;height:100vh}
 .logo{display:flex;align-items:center;gap:10px;font-size:21px;font-weight:800;padding:0 8px}
-.logo::before{content:"";width:18px;height:30px;border-radius:6px;background:linear-gradient(var(--sun) 33%,var(--coral) 33% 66%,var(--violet) 66%)}
+.logo::before{content:"";width:32px;height:32px;border-radius:9px;background:url(logo.svg) center/contain no-repeat}
 nav{display:grid;gap:4px;margin-top:30px}
 nav button{display:flex;align-items:center;gap:12px;background:none;border:0;color:#c9c1ee;text-align:left;padding:11px 12px}
 nav button:hover{background:rgba(255,255,255,.07)}

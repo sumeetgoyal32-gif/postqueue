@@ -1,6 +1,6 @@
 <div align="center">
 
-# 📅 PostQueue
+<img src="docs/logo.png" alt="PostQueue" width="420">
 
 ### A free social media manager for YouTube Shorts and Instagram Reels
 
