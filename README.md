@@ -2,21 +2,60 @@
 
 # 📅 PostQueue
 
-### Free, open-source scheduler and dashboard for YouTube Shorts and Instagram Reels
+### A free social media manager for YouTube Shorts and Instagram Reels
 
-Drop your videos. AI writes the captions. Your channel history suggests when to post.
+You drop the videos and say where they go. PostQueue writes the captions, picks the days and hours, learns which hours work, keeps both platforms in step and warns you about gaps. It runs on Cloudflare's free tier: no server, no subscription.
 
+[![Tests](https://github.com/sumeetgoyal32-gif/postqueue/actions/workflows/test.yml/badge.svg)](https://github.com/sumeetgoyal32-gif/postqueue/actions/workflows/test.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-6366f1.svg)](LICENSE)
 ![Open source](https://img.shields.io/badge/Open%20source-yes-22c55e.svg)
 ![Free to use](https://img.shields.io/badge/Free%20to%20use-no%20subscription-8b5cf6.svg)
 ![Cloudflare Workers](https://img.shields.io/badge/Runs%20on-Cloudflare%20Workers-f38020.svg)
 ![PRs welcome](https://img.shields.io/badge/PRs-welcome-0ea5e9.svg)
 
-[Features](#-features) · [Extra features and why](#-extra-features-and-why-they-exist) · [How it works](#-how-it-works) · [Setup](#setup-windows-and-mac-once) · [Limits](#limits)
+[Try it in 2 minutes](#-try-it-in-2-minutes-no-accounts-needed) · [Why PostQueue](#-why-postqueue) · [Features](#-features) · [Extra features and why](#-extra-features-and-why-they-exist) · [How it works](#-how-it-works) · [Setup](#setup-windows-and-mac-once) · [Limits](#limits)
 
 <img src="docs/screenshot.png" alt="PostQueue dashboard with sample data" width="820">
 
 </div>
+
+<p align="center">
+<img src="docs/pairs.png" alt="Pairs tab listing videos missing on one platform" width="400">
+<img src="docs/calendar.png" alt="Month calendar with free days" width="400">
+</p>
+
+## 🚀 Try it in 2 minutes (no accounts needed)
+
+    git clone https://github.com/sumeetgoyal32-gif/postqueue.git
+    cd postqueue
+    npm install
+    npm run demo
+
+Open the address it prints (usually http://localhost:8787) and sign in with the password `demo`. You get a made-up brand with two accounts and 36 days of fake results, so you can click through Home, Calendar, Pairs and Manager. Nothing is sent anywhere; publishing needs real accounts (see [Setup](#setup-windows-and-mac-once)).
+
+## 💡 Why PostQueue
+
+Most schedulers stop at the calendar. PostQueue was built to act like a manager for someone who posts the same short videos to several accounts: it decides *when*, learns from your own results, and notices what you forgot.
+
+| | PostQueue | Typical paid scheduler | Self-hosted open source (e.g. Postiz) |
+|---|---|---|---|
+| Cost | $0 on free tiers | Per channel or per user, monthly | Free code, but you run a server and database |
+| Setup | Your own free Cloudflare, Google and Meta accounts; the Meta developer app is the slowest step | Sign in and connect | Server, database, queue, plus the same platform approvals |
+| Chooses days and hours for you | Yes, and learns from your results | Often fixed slots or paid add-ons | Not a documented feature |
+| Same video on YouTube and Instagram, kept in step | Yes (Pairs, same-day pairing) | Usually manual | Not a documented feature |
+| Warns about gaps and forgotten platforms | Yes | Usually no | Not a documented feature |
+| Your tokens | In your own Cloudflare account, encrypted | On the vendor's servers | On your server |
+| Platforms | YouTube, Instagram, Facebook Pages (beta) | Many | 30+ |
+
+PostQueue is deliberately narrow: short video on a few platforms, done well and for free. For many networks and teams, a larger tool is the better choice. Want another platform here? See [Contributing](#-contributing).
+
+**What free means in practice:** Cloudflare's free plan allows 100,000 Worker requests a day, a 500 MB database and 10 GB of video storage (Cloudflare may ask for a card to switch on storage). The YouTube API and Gemini have their own free quotas. A large video library will outgrow 10 GB; files are deleted from storage after posting, so this rarely matters. Costs and plans change, so check each provider before relying on this.
+
+## 🤖 How this was built
+
+PostQueue was built by one person working with Claude (an AI assistant from Anthropic), writing the code and tests together. The author set the requirements, ran it on his own accounts, and reviews what ships. There is an automated test suite (`npm test`, 30+ tests against fake platform APIs) that runs on every change. Treat it like any young open-source project: read the code before trusting it with your accounts, and report what you find.
+
+**Not yet verified against real services:** the Claude connector inside claude.ai, covers, collaborators and Story sharing on real posts, and Meta's AI translation after an API publish. Facebook Page posting is in beta. See [the roadmap](docs/ROADMAP.md) for what needs extra permissions.
 
 ## Posting strategy
 
@@ -239,7 +278,12 @@ Get the new files (`git pull`, or download again and copy over, keeping your `wr
 
 ## Development
     npm test            # runs against fake platform APIs
+    npm run demo        # the app with made-up data, password: demo
     npm run deploy      # after any code change
+
+## 🤝 Contributing
+
+Ideas, bug reports and new platforms are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md); to add a platform, follow [docs/ADD_A_PLATFORM.md](docs/ADD_A_PLATFORM.md) and open an **Add a platform** issue first. Wanted: TikTok, Bluesky, Threads, X, LinkedIn (some need paid API access: say so in the issue). Security problems: see [SECURITY.md](SECURITY.md). Releases are listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 [MIT](LICENSE)

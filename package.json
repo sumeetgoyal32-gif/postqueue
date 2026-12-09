@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
+    "demo": "node scripts/demo.mjs",
     "db:init": "wrangler d1 execute postqueue --remote --file=schema.sql",
     "db:init:local": "wrangler d1 execute postqueue --local --file=schema.sql",
     "deploy": "wrangler deploy",
