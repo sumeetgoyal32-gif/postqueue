@@ -132,6 +132,15 @@ function draw() {
     ...state.posts.filter((p) => ['failed', 'check'].includes(p.status) && matches(p.channel_id)).map((p) => [`${p.title || p.file_name}: ${p.error || 'needs a check'}`, 'queue', 'Open queue']),
     ...state.channels.filter((c) => c.error && matches(c.id)).map((c) => [`${c.name}: ${c.error}`, 'channels', 'Open accounts']),
     ...state.channels.filter((c) => !c.queued && c.platform !== 'facebook' && matches(c.id)).map((c) => [`${c.name} has nothing queued`, 'upload', 'Add a video']),
+    ...state.channels.filter((c) => c.queued && matches(c.id)).flatMap((c) => (c.gaps || []).slice(0, 1).map((g) => [`${c.name}: nothing posted for ${g.days} days from ${new Date(g.from).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}`, 'upload', 'Add a video'])),
+    ...((ui.pairs?.() || { brands: [] }).brands).filter((b) => (view.account === '' || view.account === `brand:${b.brandId}`)).flatMap((b) => {
+      const onlyYt = b.missingOnInstagram.filter((i) => i.upcoming).length;
+      const onlyIg = b.missingOnYouTube.filter((i) => i.upcoming).length;
+      return [
+        onlyYt && [`${b.brand}: ${onlyYt} scheduled on YouTube, not on Instagram`, 'pairs', 'See which'],
+        onlyIg && [`${b.brand}: ${onlyIg} scheduled on Instagram, not on YouTube`, 'pairs', 'See which'],
+      ].filter(Boolean);
+    }),
   ];
   const tile = (name, value, tone) => el('div', { className: `tile ${tone}` }, el('b', {}, value), el('span', {}, name));
   const noIgViews = list.some((r) => channel(r.channel_id).platform === 'instagram') && !list.some((r) => channel(r.channel_id).platform === 'instagram' && r.views != null);

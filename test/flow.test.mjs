@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import worker from '../src/index.js';
 import { tick, mediaUrl } from '../src/publisher.js';
 import { nextSlots } from '../src/slots.js';
+import { match } from '../src/pairs.js';
 import { busyDays, nextFreeDay, review, tidy, dayKey } from '../public/insights.js';
 import { allowedDays, checkVideo } from '../public/strategy.js';
 
@@ -33,6 +34,7 @@ function r2() {
     createMultipartUpload: async (key) => upload(key, 'u-' + key),
     resumeMultipartUpload: upload,
     head: async (key) => (files.has(key) ? {} : null),
+    put: async (key, body) => files.set(key, Buffer.from(body)),
     get: async (key) => (files.has(key) ? { size: files.get(key).length, body: files.get(key), writeHttpMetadata: () => {} } : null),
     delete: async (key) => files.delete(key),
   };
@@ -40,6 +42,7 @@ function r2() {
 
 const calls = [];
 let publishFails = null;
+let videoNow = { status: { uploadStatus: 'processed', privacyStatus: 'public' }, processingDetails: { processingStatus: 'succeeded' } };
 globalThis.fetch = async (input, init = {}) => {
   const url = String(input);
   calls.push({ url, init });
@@ -57,6 +60,9 @@ globalThis.fetch = async (input, init = {}) => {
   if (url.includes('/channels?part=contentDetails')) return ok({ items: [{ contentDetails: { relatedPlaylists: { uploads: 'UP' } } }] });
   if (url.includes('/playlistItems?')) return ok({ items: [{ contentDetails: { videoId: 'old1' } }] });
   if (url.includes('/videos?part=snippet,statistics')) return ok({ items: [{ id: 'old1', status: { privacyStatus: 'public' }, snippet: { title: 'Old one', publishedAt: '2026-11-01T10:00:00Z' }, statistics: { viewCount: '900', likeCount: '40', commentCount: '3' } }] });
+  if (url.includes('/videos?part=status,processingDetails')) return ok({ items: [videoNow] });
+  if (url.includes('/thumbnails/set')) return ok({});
+  if (url.startsWith('https://ntfy.sh/')) return ok({});
   if (url.includes('/me/accounts?')) return ok({ data: [{ id: '777', name: 'Demo Page', access_token: 'page-secret-token' }] });
   if (url.endsWith('/777/video_reels')) {
     return String(init.body).includes('upload_phase=start')
@@ -94,11 +100,11 @@ async function connect(platform, brand) {
 const HOUR = 3600000;
 const post = () => env.DB.raw.prepare("SELECT * FROM posts WHERE channel_id=2 ORDER BY id DESC").get();
 
-async function queueReel(at) {
+async function queueReel(at, extra = {}) {
   const { key, uploadId } = await jsonReq('/api/media/start', { method: 'POST', body: { name: 'a.mp4', type: 'video/mp4' } });
   const part = await jsonReq(`/api/media/part?key=${key}&uploadId=${uploadId}&n=1`, { method: 'PUT', body: new Uint8Array([1, 2, 3]) });
   await jsonReq('/api/media/complete', { method: 'POST', body: { key, uploadId, parts: [part] } });
-  await jsonReq('/api/instagram/schedule', { method: 'POST', body: { channelId: 2, key, caption: 'Hello\nworld', publishAt: at, fileName: 'a.mp4' } });
+  await jsonReq('/api/instagram/schedule', { method: 'POST', body: { channelId: 2, key, caption: 'Hello\nworld', publishAt: at, fileName: 'a.mp4', ...extra } });
   return key;
 }
 
@@ -117,7 +123,7 @@ test('connects accounts and keeps tokens encrypted and private', async () => {
   assert.equal(several.status, 400);
   await jsonReq('/api/instagram/connect', { method: 'POST', body: { brandId: 1, token: 'EAA-secret-token-value-123456', username: '@demo_account' } });
   const stored = env.DB.raw.prepare('SELECT tokens FROM channels').all().map((r) => r.tokens).join();
-  assert.ok(!stored.includes('EAA-secret') && !stored.includes('yr'));
+  assert.ok(!stored.includes('EAA-secret') && !stored.includes('access_token') && !stored.includes('refresh_token'));
   const state = await jsonReq('/api/state');
   assert.equal(state.channels.length, 2);
   assert.ok(state.channels.every((c) => !('tokens' in c)));
@@ -276,16 +282,25 @@ test('captions are cleaned of dashes, stars and extra hashtags', () => {
   assert.equal(tidy('**Look** — here #a #b #c #d #e #f'), 'Look, here #a #b #c #d #e');
 });
 
-test('weekly plans only use their weekdays', () => {
+test('weekly plans keep to their count and spacing', () => {
   const now = Date.UTC(2026, 11, 8, 0, 0);
   for (const platform of ['instagram', 'youtube']) {
-    const slots = nextSlots({ count: 10, perDay: 3 / 7, taken: [], history: [], offsetMin: 330, now, platform });
-    const used = slots.map((s) => new Date(s.at + 330 * 60000).getUTCDay());
-    assert.ok(used.every((d) => allowedDays(3 / 7, platform).includes(d)), platform + used);
-    assert.equal(new Set(slots.map((s) => Math.floor((s.at + 330 * 60000) / 86400000))).size, 10);
+    const slots = nextSlots({ count: 12, perDay: 3 / 7, taken: [], history: [], offsetMin: 330, now, platform });
+    const days = slots.map((s) => Math.floor((s.at + 330 * 60000) / 86400000));
+    assert.equal(new Set(days).size, 12);
+    for (let i = 1; i < days.length; i++) assert.ok(days[i] - days[i - 1] >= 2 && days[i] - days[i - 1] <= 3, platform + days);
+    for (const d of days) assert.ok(days.filter((x) => x >= d && x < d + 7).length <= 3, platform + days);
   }
   assert.equal(allowedDays(0.5, 'youtube'), null);
   assert.equal(checkVideo({ seconds: 200, width: 1920, height: 1080 }, []).length, 2);
+});
+
+test('the plan tries different good hours instead of repeating one', () => {
+  const now = Date.UTC(2026, 11, 8, 0, 0);
+  const slots = nextSlots({ count: 12, perDay: 1, taken: [], history: [], offsetMin: 330, now, platform: 'youtube' });
+  const hours = slots.map((s) => new Date(s.at + 330 * 60000).getUTCHours());
+  assert.ok(new Set(hours).size >= 4, hours.join());
+  assert.ok(slots.some((s) => /^Testing /.test(s.reason)));
 });
 
 test('a trial reel is sent to Instagram as one', async () => {
@@ -296,4 +311,226 @@ test('a trial reel is sent to Instagram as one', async () => {
   await tick(env, at - 60000);
   const sent = calls.slice(before).filter((c) => c.url.endsWith('/123/media')).map((c) => String(c.init.body));
   assert.ok(sent.some((b) => b.includes('trial_params')));
+});
+
+test('cover, collaborator and Story reach Instagram', async () => {
+  const at = Date.now() + 40 * 24 * HOUR;
+  const key = await queueReel(Date.now() + 39 * 24 * HOUR);
+  await jsonReq('/api/instagram/schedule', { method: 'POST', body: { channelId: 2, key, caption: 'Extra', publishAt: at, coverMs: 2400, collaborators: '@friend.one, bad name!', story: true } });
+  const before = calls.length;
+  await tick(env, at - 60000);
+  const sent = calls.slice(before).filter((c) => c.url.endsWith('/123/media')).map((c) => new URLSearchParams(String(c.init.body)));
+  const reel = sent.find((p) => p.get('caption') === 'Extra');
+  assert.equal(reel.get('thumb_offset'), '2400');
+  assert.deepEqual(JSON.parse(reel.get('collaborators')), ['friend.one', 'bad']);
+  assert.ok(sent.some((p) => p.get('media_type') === 'STORIES' && !p.get('caption')));
+});
+
+test('a Story share takes no slot and is dropped with its Reel', async () => {
+  const at = Date.now() + 50 * 24 * HOUR;
+  const key = await queueReel(Date.now() + 49 * 24 * HOUR);
+  const queued = (await jsonReq('/api/state')).channels.find((c) => c.id === 2).queued;
+  await jsonReq('/api/instagram/schedule', { method: 'POST', body: { channelId: 2, key, caption: 'With story', publishAt: at, story: true } });
+  assert.equal((await jsonReq('/api/state')).channels.find((c) => c.id === 2).queued, queued + 1);
+  const reel = env.DB.raw.prepare("SELECT id FROM posts WHERE caption='With story'").get();
+  await jsonReq(`/api/posts/${reel.id}/cancel`, { method: 'POST', body: {} });
+  assert.equal(env.DB.raw.prepare("SELECT COUNT(*) AS n FROM posts WHERE publish_at=? AND status!='cancelled'").get(at).n, 0);
+});
+
+test('YouTube extras: paid label, Hindi text, cover after processing, publish check and alert', async () => {
+  const at = Date.now() + 8 * HOUR;
+  const { postId } = await jsonReq('/api/youtube/session', { method: 'POST', body: { channelId: 1, title: 'Extras', description: 'D', publishAt: at, size: 10, paid: true, language: 'en', hindi: { title: 'नमस्ते', description: 'ठीक' } } });
+  const upload = calls.findLast((c) => c.url.includes('/upload/youtube/v3/videos'));
+  assert.match(upload.url, /paidProductPlacementDetails,localizations/);
+  assert.equal(JSON.parse(upload.init.body).localizations.hi.title, 'नमस्ते');
+  assert.equal(JSON.parse(upload.init.body).snippet.defaultAudioLanguage, 'en');
+  await jsonReq(`/api/youtube/cover?postId=${postId}`, { method: 'PUT', body: new Uint8Array([9, 9]) });
+  await jsonReq('/api/youtube/done', { method: 'POST', body: { postId, videoId: 'vid1' } });
+  env.DB.raw.prepare("UPDATE posts SET status='cancelled' WHERE status IN ('scheduled','processing')").run();
+  await tick(env, Date.now());
+  assert.ok(calls.some((c) => c.url.includes('/thumbnails/set') && c.url.includes('vid1')));
+  assert.equal([...env.MEDIA.files.keys()].filter((k) => k.startsWith('cover-')).length, 0);
+
+  await jsonReq('/api/alerts', { method: 'POST', body: { url: 'https://ntfy.sh/demo-topic' } });
+  videoNow = { status: { uploadStatus: 'rejected', rejectionReason: 'duplicate', privacyStatus: 'private' } };
+  await tick(env, at + HOUR);
+  assert.match(env.DB.raw.prepare('SELECT error FROM posts WHERE id=?').get(postId).error, /duplicate/);
+  const before = calls.length;
+  await tick(env, at + HOUR + 60000);
+  await tick(env, at + HOUR + 120000);
+  const alerts = calls.slice(before).filter((c) => c.url.startsWith('https://ntfy.sh/') && String(c.init.body).includes('Extras'));
+  assert.equal(alerts.length, 1);
+});
+
+test('bio link counts real visits and only goes to the brand website', async () => {
+  assert.equal((await req('/go/1')).status, 404);
+  env.DB.raw.prepare("UPDATE brands SET link='example.com' WHERE id=1").run();
+  const res = await worker.fetch(new Request(ORIGIN + '/go/1?to=https://evil.example', { headers: { 'user-agent': 'Mozilla' } }), env);
+  assert.equal(res.status, 302);
+  const to = new URL(res.headers.get('location'));
+  assert.equal(to.host, 'example.com');
+  assert.equal(to.searchParams.get('utm_source'), 'youtube');
+  await worker.fetch(new Request(ORIGIN + '/go/1', { headers: { 'user-agent': 'facebookexternalhit/1.1' } }), env);
+  assert.equal((await jsonReq('/api/state')).channels.find((c) => c.id === 1).clicks, 1);
+});
+
+test('Claude access is read only, needs the key, and never shows tokens', async () => {
+  const call = (path, body, headers = {}) => worker.fetch(new Request(ORIGIN + path, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) }), env);
+  const rpc = (id, method, params) => ({ jsonrpc: '2.0', id, method, params });
+  assert.equal((await call('/mcp/nope', rpc(1, 'tools/list'))).status, 401);
+  const { key } = await jsonReq('/api/claude-key', { method: 'POST', body: {} });
+  assert.equal((await call('/mcp/wrong', rpc(1, 'tools/list'))).status, 401);
+  const list = await (await call(`/mcp/${key}`, rpc(1, 'tools/list'))).json();
+  assert.ok(list.result.tools.every((t) => t.annotations.readOnlyHint));
+  assert.equal((await call('/mcp', rpc(2, 'initialize', { protocolVersion: '2025-03-26' }), { authorization: `Bearer ${key}` })).status, 200);
+  const text = async (name, args) => (await (await call(`/mcp/${key}`, rpc(3, 'tools/call', { name, arguments: args }))).json()).result.content[0].text;
+  const accounts = await text('get_accounts', {});
+  assert.match(accounts, /demo_account/);
+  assert.ok(!/tokens|EAA|page-secret|ya29/.test(accounts + await text('get_queue', {})));
+  assert.match(await text('get_performance', { channel_id: 1 }), /Old one/);
+  assert.match(await text('suggest_slots', { channel_id: 2, count: 3 }), /slots/);
+  assert.ok(JSON.parse(await text('get_review', { channel_id: 1 })).n >= 1);
+  assert.match(await text('get_performance', { channel_id: 999 }), /No such account/);
+  assert.equal((await jsonReq('/api/state')).claude, true);
+  await jsonReq('/api/claude-key', { method: 'DELETE' });
+  assert.equal((await call(`/mcp/${key}`, rpc(1, 'tools/list'))).status, 401);
+});
+
+test('a batch is spread over different days in the order given', async () => {
+  const items = ['a', 'b', 'c', 'd'].map((key) => ({ key, channelIds: [1, 2] }));
+  const out = await jsonReq('/api/suggest', { method: 'POST', body: { items, held: [] } });
+  for (const id of [1, 2]) {
+    const mine = out.filter((s) => s.channelId === id);
+    assert.deepEqual(mine.map((s) => s.key), ['a', 'b', 'c', 'd']);
+    const days = mine.map((s) => Math.floor((s.publishAt + 330 * 60000) / 86400000));
+    assert.equal(new Set(days).size, 4, JSON.stringify(days));
+    assert.deepEqual([...days].sort(), days);
+  }
+});
+
+test('one video goes out the same day on every account, at different hours', async () => {
+  const items = [{ key: 'a', channelIds: [1] }, { key: 'b', channelIds: [2] }, { key: 'c', channelIds: [1, 2] }];
+  const out = await jsonReq('/api/suggest', { method: 'POST', body: { items, held: [] } });
+  const day = (t) => Math.floor((t + 330 * 60000) / 86400000);
+  const at = (k, id) => out.find((s) => s.key === k && s.channelId === id).publishAt;
+  assert.equal(day(at('c', 1)), day(at('c', 2)));
+  assert.ok(Math.abs(at('c', 1) - at('c', 2)) >= 2 * HOUR);
+  assert.ok(day(at('a', 1)) < day(at('c', 1)) && day(at('b', 2)) < day(at('c', 2)));
+});
+
+test('a video that skips an account never leaves a hole there', async () => {
+  const items = ['y1', 'y2', 'y3', 'y4'].map((key) => ({ key, channelIds: [1] })).concat([{ key: 'i1', channelIds: [2] }]);
+  const out = await jsonReq('/api/suggest', { method: 'POST', body: { items, held: [] } });
+  const day = (k) => Math.floor((out.find((s) => s.key === k).publishAt + 330 * 60000) / 86400000);
+  assert.ok(day('i1') <= day('y2'), JSON.stringify(out.map((s) => [s.key, day(s.key)])));
+});
+
+test('re-plan puts a queued Reel on its YouTube video’s day at another hour, and flags gaps', async () => {
+  const day = Math.floor((Date.now() + 330 * 60000) / 86400000) + 40;
+  const at = (d, h) => (day + d) * 86400000 + h * HOUR - 330 * 60000;
+  const ins = env.DB.raw.prepare('INSERT INTO posts (channel_id, file_name, title, caption, publish_at, status, media_key, updated_at) VALUES (?,?,?,?,?,?,?,?)');
+  ins.run(1, 'pair.mp4', 'Pair YT', '', at(0, 19), 'handed', null, Date.now());
+  const ig = ins.run(2, 'pair.mp4', '', 'Pair IG', at(2, 18), 'scheduled', 'mk1', Date.now()).lastInsertRowid;
+  ins.run(2, 'pair.mp4', '', 'Story: Pair IG', at(2, 18), 'scheduled', 'mk1', Date.now());
+  await jsonReq('/api/state'); // makes the side tables
+  env.DB.raw.prepare('INSERT INTO post_extra (post_id, story) VALUES (?, 1)').run(Number(ig) + 1);
+
+  const plan = await jsonReq('/api/replan', { method: 'POST', body: {} });
+  const m = plan.moves.find((x) => x.title === 'Pair IG');
+  assert.ok(m, JSON.stringify(plan));
+  assert.equal(Math.floor((m.to + 330 * 60000) / 86400000), day);
+  assert.ok(Math.abs(m.to - at(0, 19)) >= 2 * HOUR);
+  assert.equal(env.DB.raw.prepare('SELECT publish_at FROM posts WHERE id=?').get(ig).publish_at, at(2, 18)); // preview changes nothing
+
+  const done = await jsonReq('/api/replan', { method: 'POST', body: { apply: true } });
+  assert.ok(done.moved >= 1);
+  assert.equal(env.DB.raw.prepare('SELECT publish_at FROM posts WHERE id=?').get(ig).publish_at, m.to);
+  assert.equal(env.DB.raw.prepare('SELECT publish_at FROM posts WHERE id=?').get(Number(ig) + 1).publish_at, m.to); // the Story went with it
+  assert.ok(!(await jsonReq('/api/replan', { method: 'POST', body: {} })).moves.some((x) => x.title === 'Pair IG'));
+
+  ins.run(2, 'far.mp4', '', 'Far IG', at(9, 19), 'scheduled', 'mk2', Date.now());
+  const gaps = (await jsonReq('/api/state')).channels.find((c) => c.id === 2).gaps;
+  assert.ok(gaps.some((g) => g.days >= 3), JSON.stringify(gaps));
+  env.DB.raw.prepare("DELETE FROM post_extra WHERE post_id IN (SELECT id FROM posts WHERE file_name IN ('pair.mp4','far.mp4'))").run();
+  env.DB.raw.prepare("DELETE FROM posts WHERE file_name IN ('pair.mp4','far.mp4')").run();
+});
+
+test('pairing: file name first, then matching words; unrelated posts stay unpaired', () => {
+  const D = 86400000; const T = Date.UTC(2027, 0, 10);
+  const yt = (key, text, at, fileName = '') => ({ key, platform: 'youtube', at, text, fileName });
+  const ig = (key, text, at, fileName = '') => ({ key, platform: 'instagram', at, text, fileName });
+  const r = match([
+    yt('y1', 'Boston museum art heist 1990', T), ig('i1', 'Two fake cops stole 500 million dollars of art in Boston in 1990.', T + 2 * D),
+    yt('y2', 'Episode two', T + D, 'ep2.mp4'), ig('i2', 'Caption with other words', T + D, 'ep2.mp4'),
+    yt('y3', 'The Puppet Pulse s3 ep2', T + 5 * D), ig('i3', 'Real news, follow for more', T + 6 * D), ig('i4', '', T + 7 * D),
+  ], []);
+  assert.deepEqual(r.pairs.map((p) => [p.yt.key, p.ig.key, p.how]).sort(), [['y1', 'i1', 'Title and caption look alike'], ['y2', 'i2', 'Same video file']]);
+  assert.deepEqual(r.missingOnInstagram.map((i) => i.key), ['y3']);
+  assert.deepEqual(r.missingOnYouTube.map((i) => i.key), ['i3', 'i4']);
+  // a pair you set wins, "not a pair" blocks a guess, "not needed" hides a post
+  const linked = match([yt('y3', 'x', T), ig('i4', '', T)], [{ a: 'y3', b: 'i4', kind: 'link' }]);
+  assert.equal(linked.pairs[0].how, 'You linked these');
+  assert.equal(match([yt('y1', 'Boston art heist 1990', T), ig('i1', 'Boston art heist 1990', T)], [{ a: 'y1', b: 'i1', kind: 'apart' }]).pairs.length, 0);
+  assert.equal(match([yt('y3', 'x', T)], [{ a: 'y3', b: '', kind: 'skip' }]).missingOnInstagram.length, 0);
+});
+
+test('Pairs tab lists what is missing, takes a link, and a new Reel can take its twin’s day', async () => {
+  const day = Math.floor((Date.now() + 330 * 60000) / 86400000) + 70;
+  const at = (d, h) => (day + d) * 86400000 + h * HOUR - 330 * 60000;
+  const ins = env.DB.raw.prepare('INSERT INTO posts (channel_id, file_name, title, caption, publish_at, status, media_key, updated_at) VALUES (?,?,?,?,?,?,?,?)');
+  const yt = Number(ins.run(1, '', 'Zebra quantum riddle', '', at(0, 19), 'handed', null, Date.now()).lastInsertRowid);
+  const ig = Number(ins.run(2, 'zz.mp4', '', 'Completely different words entirely', at(3, 18), 'scheduled', 'mkz', Date.now()).lastInsertRowid);
+  let b = (await jsonReq('/api/pairs')).brands.find((x) => x.brandId === 1);
+  assert.ok(b.missingOnInstagram.some((i) => i.key === 'p' + yt) && b.missingOnYouTube.some((i) => i.key === 'p' + ig));
+
+  const out = await jsonReq('/api/suggest', { method: 'POST', body: { items: [{ key: 'n', channelIds: [2], matchAt: at(0, 19) }], held: [] } });
+  assert.equal(Math.floor((out[0].publishAt + 330 * 60000) / 86400000), day);
+  assert.ok(Math.abs(out[0].publishAt - at(0, 19)) >= 2 * HOUR);
+
+  await jsonReq('/api/pairs/link', { method: 'POST', body: { a: 'p' + yt, b: 'p' + ig } });
+  b = (await jsonReq('/api/pairs')).brands.find((x) => x.brandId === 1);
+  assert.ok(b.pairs.some((p) => p.yt.key === 'p' + yt && p.how === 'You linked these'));
+  await jsonReq('/api/pairs/unlink', { method: 'POST', body: { a: 'p' + yt, b: 'p' + ig } });
+  await jsonReq('/api/pairs/skip', { method: 'POST', body: { key: 'p' + yt } });
+  b = (await jsonReq('/api/pairs')).brands.find((x) => x.brandId === 1);
+  assert.ok(!b.missingOnInstagram.some((i) => i.key === 'p' + yt) && !b.pairs.some((p) => p.yt.key === 'p' + yt));
+
+  const yt2 = Number(ins.run(1, '', 'Another riddle', '', at(5, 19), 'handed', null, Date.now()).lastInsertRowid);
+  await queueReel(at(5, 18), { pairWith: 'p' + yt2 }); // scheduling with pairWith records the link
+  b = (await jsonReq('/api/pairs')).brands.find((x) => x.brandId === 1);
+  assert.ok(b.pairs.some((p) => p.yt.key === 'p' + yt2 && p.how === 'You linked these'), JSON.stringify(b.pairs.map((p) => p.how)));
+  env.DB.raw.prepare("DELETE FROM post_extra WHERE post_id IN (SELECT id FROM posts WHERE id IN (?,?,?) OR (channel_id=2 AND file_name='a.mp4' AND publish_at>?))").run(yt, ig, yt2, at(4, 0));
+  env.DB.raw.prepare("DELETE FROM posts WHERE id IN (?,?,?) OR (channel_id=2 AND file_name='a.mp4' AND publish_at>?)").run(yt, ig, yt2, at(4, 0));
+  env.DB.raw.prepare('DELETE FROM pair_links').run();
+});
+
+test('check token reports without saving anything', async () => {
+  const before = env.DB.raw.prepare('SELECT COUNT(*) AS n FROM channels').get().n;
+  const r = await jsonReq('/api/instagram/check', { method: 'POST', body: { token: 'EAAQ-secret-token-value-123456' } });
+  assert.match(r.report, /Starts with EAAQ/);
+  assert.ok(!r.report.includes('secret-token'));
+  assert.equal(env.DB.raw.prepare('SELECT COUNT(*) AS n FROM channels').get().n, before);
+});
+
+test('add many hand-scheduled posts, including for an account with no login', async () => {
+  const base = Date.now() + 20 * 86400000;
+  const items = [0, 1, 2].map((i) => ({ publishAt: base + i * 86400000, title: `Manual ${i}` }));
+  assert.deepEqual(await jsonReq('/api/posts/external', { method: 'POST', body: { channelId: 2, items } }), { added: 3, skipped: 0 });
+  assert.deepEqual(await jsonReq('/api/posts/external', { method: 'POST', body: { channelId: 2, items: [items[0], { publishAt: base + 5 * 86400000 }] } }), { added: 1, skipped: 1 });
+  assert.equal((await req('/api/posts/external', { method: 'POST', body: { channelId: 2, items: [{ publishAt: 5 }] } })).status, 400);
+
+  const { id } = await jsonReq('/api/channels/manual', { method: 'POST', body: { brandId: 1, platform: 'instagram', name: 'my.second.account' } });
+  const state = await jsonReq('/api/state');
+  assert.equal(state.channels.find((c) => c.id === id).manual, 1);
+  await jsonReq('/api/posts/external', { method: 'POST', body: { channelId: id, items: [{ publishAt: base, title: 'Mine' }] } });
+  assert.ok((await jsonReq('/api/state')).channels.find((c) => c.id === id).queued >= 1);
+  assert.equal((await req('/api/instagram/schedule', { method: 'POST', body: { channelId: id, key: 'x', caption: 'c', publishAt: base } })).status, 400);
+  const out = await jsonReq('/api/suggest', { method: 'POST', body: { items: [{ key: 'k', channelIds: [id] }], held: [] } });
+  assert.notEqual(Math.floor((out[0].publishAt + 330 * 60000) / 86400000), Math.floor((base + 330 * 60000) / 86400000));
+  const before = calls.length;
+  await tick(env, base + 3 * HOUR);
+  assert.ok(!calls.slice(before).some((c) => c.url.includes('manual:')));
+  assert.equal(env.DB.raw.prepare("SELECT status FROM posts WHERE title='Mine'").get().status, 'published');
+  await jsonReq(`/api/channels/${id}`, { method: 'DELETE' });
+  assert.equal(env.DB.raw.prepare('SELECT COUNT(*) AS n FROM posts WHERE channel_id=?').get(id).n, 0);
 });

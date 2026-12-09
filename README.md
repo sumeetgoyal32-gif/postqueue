@@ -12,7 +12,7 @@ Drop your videos. AI writes the captions. Your channel history suggests when to 
 ![Cloudflare Workers](https://img.shields.io/badge/Runs%20on-Cloudflare%20Workers-f38020.svg)
 ![PRs welcome](https://img.shields.io/badge/PRs-welcome-0ea5e9.svg)
 
-[Features](#-features) · [How it works](#-how-it-works) · [Setup](#setup-windows-and-mac-once) · [Limits](#limits)
+[Features](#-features) · [Extra features and why](#-extra-features-and-why-they-exist) · [How it works](#-how-it-works) · [Setup](#setup-windows-and-mac-once) · [Limits](#limits)
 
 <img src="docs/screenshot.png" alt="PostQueue dashboard with sample data" width="820">
 
@@ -21,6 +21,8 @@ Drop your videos. AI writes the captions. Your channel history suggests when to 
 ## Posting strategy
 
 Weekly posting plans, caption rules, trial reels and file checks follow [the playbook](docs/PLAYBOOK.md).
+
+Also built in: video covers, Instagram collaborators and Story sharing, YouTube paid-promotion label and Hindi title and description, a check that YouTube really published, failure alerts, and a tracked bio link. A private read-only link lets Claude review your queue and results. What needs extra permissions or stays manual is listed in [the roadmap](docs/ROADMAP.md).
 
 ## ✨ Features
 
@@ -38,6 +40,29 @@ Weekly posting plans, caption rules, trial reels and file checks follow [the pla
 | ⏳ **Runway view** | See how many videos each account has queued and when it runs out. |
 | 🔌 **Official APIs only** | No password sharing, no browser bots. |
 | 🔒 **Your own copy** | Runs in your own Cloudflare account. Account tokens are stored encrypted. |
+
+## 🧩 Extra features, and why they exist
+
+PostQueue began as a plain scheduler. Everything below was added because real use, with two YouTube channels and several Instagram accounts, showed a gap. If a screen or setting looks odd, this is why it is there.
+
+| Feature | The problem it solves |
+|---|---|
+| **Pairs tab** | One video usually goes to both YouTube and Instagram, but the two lists drift apart: a video gets scheduled on one and forgotten on the other, or scheduled straight in an app. Pairs matches each video's posts across platforms (same file, then matching title and caption, or a link you set) and lists what is missing on each side. |
+| **Add the missing half** (Pairs, then New post) | Fixes a missing post in two clicks: the account is chosen and the other platform's day is filled in. The same dropdown is on every video card in New post. |
+| **Line up what is already queued** (Pairs) | Fixes schedules made before pairing existed. It previews first, then moves only queued Reels (and their Stories) onto their YouTube video's day. Posts already on YouTube are never touched. |
+| **Same video, same day, different hours** | To learn which hour works, compare the same video on the same day. Spread over different days, weekday effects get mixed in. |
+| **Hours that rotate** | A scheduler that always picks one hour never learns anything. It tries each good hour a few times, labelled "Testing 8 pm", and your own results take over after about a dozen posts. |
+| **Each account keeps its own place in line** | A video sent to only one account used to push every other account's days back and leave holes. Now only the accounts a video goes to move forward. |
+| **Gap warning** | Flags three or more days with nothing posted on an account, in Queue and on Home, so a missing video is noticed before the hole appears. |
+| **Posts you scheduled yourself** (Queue) | Meta does not share posts scheduled inside the Instagram app. Add their time so PostQueue plans around them. An account with no login can be added as a manual account, so its schedule still shows on the calendar. |
+| **Check token only** (Instagram form) | Shows what a token can see (owner, permissions, accounts) without saving it, so a wrong token is clear in seconds. |
+| **Claude access (read only)** | Lets an AI assistant read your queue, results and free slots to review them with you. It cannot post or change anything and never sees platform logins. Turn it off any time. |
+| **Alerts** | A message to Discord, Slack or ntfy when a post fails or an account is running out of videos, so nothing fails quietly. |
+| **Tracked bio link** | Counts real visits from each profile link and adds UTM tags, so you can see which account sends visitors. |
+| **YouTube publish check** | Shows videos that were rejected, removed, failed or left private, because a scheduled video can fail after upload. |
+| **Covers, collaborators, Story sharing, paid-promotion label, spoken language, Hindi text** | The upload options you would otherwise set by hand in each app. A reminder, "Also do in the app", lists what only the apps can do (dubbing, related video, Instagram translation). |
+
+Where things live: **New post** schedules videos. **Queue** and **Calendar** show what is scheduled. **Pairs** shows what is missing between platforms and fixes it. **Manager** reviews results. **Home** collects anything that needs attention and links to the right screen. Plans for features that need new permissions are in [the roadmap](docs/ROADMAP.md).
 
 ## 🆓 Free and open source
 
@@ -126,7 +151,7 @@ An account that already hosts other sites is fine; this is a separate project.
        node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
        npx wrangler secret put APP_SECRET
 
-8. Open `<APP>` and sign in. In **Channels**, rename the sample brand or add your own.
+8. Open `<APP>` and sign in. In **Accounts**, rename the sample brand or add your own.
 
 Use a long, unique password: anyone who knows your app address can reach the sign-in page.
 
@@ -142,7 +167,7 @@ Use a long, unique password: anyone who knows your app address can reach the sig
        npx wrangler secret put GOOGLE_CLIENT_ID
        npx wrangler secret put GOOGLE_CLIENT_SECRET
 
-8. In PostQueue, **Channels**, **+ Connect YouTube** under each brand. On the unverified-app warning: **Advanced**, continue.
+8. In PostQueue, **Accounts**, **+ Connect YouTube** under each brand. On the unverified-app warning: **Advanced**, continue.
 
 ### Step 4: Instagram (Unified Login)
 1. Every account must be **public** and **Professional** (Creator or Business).
@@ -156,8 +181,10 @@ Use a long, unique password: anyone who knows your app address can reach the sig
 6. **Generate access tokens**: **Add account** (Instagram Tester). Accept the invite at
    https://www.instagram.com/accounts/manage_access/ under **Tester invites**.
 7. **Generate token** and copy it immediately.
-8. In PostQueue: **Channels**, **+ Connect Instagram** under the brand, enter the username, paste the token.
+8. In PostQueue: **Accounts**, **+ Connect Instagram** under the brand, enter the username, paste the token.
 9. Repeat 6 to 8 for each account.
+
+If an account belongs to a business portfolio you do not administer, the token must come from a system user in the portfolio that owns it, with that account assigned to the user. A token that lists only ads permissions is rejected. **Check token only** in the Instagram form shows what a token can see, without saving it.
 
 No redirect URL, app ID or app secret is needed. If an error mentions `appsecret_proof`, run
 `npx wrangler secret put META_APP_SECRET`.
@@ -171,7 +198,7 @@ Works with Pages, not personal profiles. Meta renames these screens often.
 3. business.facebook.com, **Settings**, **System users**: add one (Admin), **Assign assets**: your Page
    (full control) and your app.
 4. **Generate new token**: choose the app, expiry **Never**, tick the three permissions, copy it.
-5. In PostQueue: **Channels**, **+ Connect Facebook Page** under the brand, enter the Page name, paste the token.
+5. In PostQueue: **Accounts**, **+ Connect Facebook Page** under the brand, enter the Page name, paste the token.
 
 Turn off Instagram's own "share to Facebook" if you see double posts.
 
@@ -190,16 +217,17 @@ Check both posts from a different account.
 1. **Upload:** drop videos, tick accounts, add a one-line note if useful.
 2. **Do it for me** schedules straight away. **Preview first** lets you edit, then **Schedule all**.
    Keep the tab open until uploads finish.
-3. **Queue:** see when each account runs out of videos.
-4. **Home:** the week ahead and how your posts did.
-5. New app to promote: **Channels**, **Add a brand**.
+3. **Queue:** see when each account runs out of videos, and any stretch with nothing posted.
+4. **Pairs:** check that each video is on both platforms. Add or link anything missing.
+5. **Home:** the week ahead, how your posts did, and anything that needs attention.
+6. New app to promote: **Accounts**, **Add a brand**.
 
 ## Limits
 - Dashboard numbers cover the latest 50 YouTube and 25 Instagram posts per account.
   Instagram views need `instagram_manage_insights`; likes and comments work without it.
 - Videos up to 14 MB are sent whole to the AI; larger ones send 6 still frames with no sound.
 - Timing is a general guess until an account has about a dozen posts older than 2 days.
-- Edit or delete a scheduled YouTube video in YouTube Studio.
+- Edit or delete a scheduled YouTube video in YouTube Studio. To realign a pair, PostQueue moves the Instagram side to match.
 - Meta does not share posts scheduled inside the Instagram app. Add their times by hand in **Queue**.
 - Facebook Reels must be 3 to 90 seconds. Their times follow Instagram; Facebook views are not read.
 - Reels: MP4 or MOV, under 300 MB. Files are deleted from storage after posting.

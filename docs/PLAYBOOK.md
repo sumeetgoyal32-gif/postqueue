@@ -12,6 +12,8 @@ What the app does and why. Researched December 2026. Platform rules change, so r
 ## When
 - YouTube states publish time is not known to affect long-term performance. [YouTube Help](https://support.google.com/youtube/answer/16533387)
 - Studies disagree on the best hour. Evenings are a reasonable start; your own numbers take over as they build up.
+- One video on several accounts goes out the same day at different hours. Comparing the hours on the same day is a fairer test than comparing different days.
+- The plan tries each good hour a few times before it settles, so the early weeks look varied on purpose.
 
 ## What ranks
 - Instagram's head named watch time, likes per reach and sends per reach. [Buffer](https://buffer.com/resources/instagram-algorithms/)
@@ -22,6 +24,17 @@ What the app does and why. Researched December 2026. Platform rules change, so r
 - Reposted or barely edited content is not recommended. [Instagram](https://creators.instagram.com/blog/rewarding-original-creators-on-instagram)
 - Hook in the first 3 seconds; no third-party watermarks. [Instagram](https://creators.instagram.com/faq)
 - Reels over 3 minutes are not recommended to new people.
+
+## Reach in other languages
+- Instagram: Meta AI dubs and lip-syncs Reels between English, Hindi, Spanish and Portuguese for free, and more languages are being added. It is a switch in the app, labelled for viewers, and viewers can opt out. [Meta](https://creators.instagram.com/blog/meta-ai-translations)
+- YouTube: titles and descriptions can be added in other languages (PostQueue does Hindi). Automatic dubbing is a Studio setting.
+- Set the spoken language on every upload so YouTube matches it to the right viewers.
+
+## Reading your numbers
+- Shorts: "Viewed vs swiped away" is the hook score. Judge it against your own average. [YouTube Help](https://support.google.com/youtube/answer/9314355)
+- Average percentage viewed above 100% means replays, a strong sign. [YouTube Help](https://support.google.com/youtube/answer/1714921)
+- Look a day after posting, not an hour.
+- Instagram: 15 to 60 seconds suits most videos; use a text hook. [Social Media Today](https://www.socialmediatoday.com/news/instagram-shares-reels-creation-tips-in-new-guide/)
 
 ## Captions
 - Instagram: searchable words in the first line, hashtags in the caption, no more than 5.

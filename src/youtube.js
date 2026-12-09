@@ -40,7 +40,10 @@ async function accessToken(env, channel) {
 
 // Starts a resumable upload. The browser then PUTs the file straight to YouTube.
 export async function startUpload(env, channel, origin, v) {
-  const res = await fetch('https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status', {
+  const lang = /^[a-z]{2,3}(-[A-Za-z]{2,4})?$/.test(v.language || '') ? v.language : null;
+  const hindi = v.hindi?.title && lang !== 'hi' ? { title: v.hindi.title, description: v.hindi.description } : null;
+  const parts = ['snippet', 'status', v.paid && 'paidProductPlacementDetails', hindi && 'localizations'].filter(Boolean);
+  const res = await fetch(`https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=${parts}`, {
     method: 'POST',
     headers: {
       authorization: `Bearer ${await accessToken(env, channel)}`,
@@ -50,7 +53,9 @@ export async function startUpload(env, channel, origin, v) {
       origin,
     },
     body: JSON.stringify({
-      snippet: { title: v.title, description: v.description, categoryId: '22' },
+      snippet: { title: v.title, description: v.description, categoryId: '22', ...(lang || hindi ? { defaultLanguage: lang || 'en' } : {}), ...(lang ? { defaultAudioLanguage: lang } : {}) },
+      ...(v.paid ? { paidProductPlacementDetails: { hasPaidProductPlacement: true } } : {}),
+      ...(hindi ? { localizations: { hi: hindi } } : {}),
       status: {
         privacyStatus: 'private', // required for publishAt; YouTube makes it public at that time
         publishAt: new Date(v.publishAt).toISOString(),
@@ -65,6 +70,19 @@ export async function startUpload(env, channel, origin, v) {
     throw new HttpError(502, 'YouTube refused the upload: ' + (body.error?.message || res.status));
   }
   return url;
+}
+
+export async function videoState(env, channel, id) {
+  const r = await call(`${API}/videos?part=status,processingDetails&id=${encodeURIComponent(id)}`, { headers: { authorization: `Bearer ${await accessToken(env, channel)}` } });
+  return r.items?.[0] || null;
+}
+
+export async function setThumbnail(env, channel, id, image) {
+  await call(`https://www.googleapis.com/upload/youtube/v3/thumbnails/set?uploadType=media&videoId=${encodeURIComponent(id)}`, {
+    method: 'POST', duplex: 'half',
+    headers: { authorization: `Bearer ${await accessToken(env, channel)}`, 'content-type': 'image/jpeg' },
+    body: image,
+  });
 }
 
 export async function history(env, channel) {

@@ -138,6 +138,10 @@ const RULES = [
   ['Post your own work', 'Instagram stops recommending accounts that mostly repost. YouTube will not pay for reused or templated videos.', 'https://creators.instagram.com/blog/rewarding-original-creators-on-instagram'],
   ['Clean file', 'Vertical, high resolution, no other app’s watermark, 3 minutes or less.', 'https://creators.instagram.com/faq'],
   ['Do not chase the hour', 'YouTube says publish time is not known to affect long-term performance.', 'https://support.google.com/youtube/answer/16533387'],
+  ['Watch the swipe-away number', 'In YouTube Studio, “Viewed vs swiped away” is your hook score. Compare each Short with your own average, not with other channels.', 'https://support.google.com/youtube/answer/9314355'],
+  ['Replays are a good sign', 'An average percentage viewed above 100% means people looped it. Make endings that flow back into the start.', 'https://support.google.com/youtube/answer/1714921'],
+  ['Reach other languages', 'Meta AI can dub and lip-sync Reels between English, Hindi, Spanish and Portuguese, free. Turn it on per Reel in the app.', 'https://creators.instagram.com/blog/meta-ai-translations'],
+  ['Short and original', 'Instagram says 15 to 60 seconds suits most videos, with a text hook. Keep it high quality, original and engaging from the first second.', 'https://www.socialmediatoday.com/news/instagram-shares-reels-creation-tips-in-new-guide/'],
   ['Put links where they work', 'Links in Shorts descriptions cannot be clicked. Use your channel profile or a related video.', 'https://support.google.com/youtube/answer/13748639'],
 ];
 const rules = () => ui.el('div', { className: 'panel' }, ui.el('h2', {}, 'Rules that matter'),

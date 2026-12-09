@@ -28,6 +28,27 @@ async function post(env, token, path, params) {
   });
 }
 
+// when Meta refuses a token, say what the token actually is so the cause is visible
+async function diagnose(env, token) {
+  const bits = [];
+  try { const me = await get(env, token, 'me', { fields: 'id,name' }); bits.push(`Token owner: ${me.name || me.id} (id ${me.id})`); } catch (e) { bits.push(`Token owner unknown (${e.message})`); }
+  try { const p = await get(env, token, 'me/permissions'); bits.push('Permissions: ' + ((p.data || []).filter((x) => x.status === 'granted').map((x) => x.permission).join(', ') || 'none')); } catch { /* optional */ }
+  try {
+    const r = await call('https://graph.instagram.com/me?' + new URLSearchParams({ fields: 'username', access_token: token }));
+    if (r.username) bits.push(`This is an Instagram-login token for @${r.username}`);
+  } catch { /* not that kind of token */ }
+  return bits.join('. ');
+}
+
+// "Check token": same facts as the error message, without saving anything
+export async function check(env, token) {
+  token = String(token || '').trim();
+  if (token.length < 20) throw new HttpError(400, 'Paste the whole access token');
+  let accounts = 'could not list accounts';
+  try { accounts = ((await get(env, token, 'me/assigned_instagram_accounts', { fields: 'id,username' })).data || []).map((a) => `@${a.username}`).join(', ') || 'none'; } catch (e) { accounts = `refused (${e.message})`; }
+  return { report: `Starts with ${token.slice(0, 4)}, ${token.length} characters. Accounts it can see: ${accounts}. ${await diagnose(env, token)}` };
+}
+
 export async function connect(env, { token, brandId, username, accountId }) {
   token = String(token || '').trim();
   if (token.length < 20) throw new HttpError(400, 'Paste the whole access token');
@@ -37,7 +58,10 @@ export async function connect(env, { token, brandId, username, accountId }) {
       ? [await get(env, token, String(accountId).replace(/\D/g, ''), { fields: 'id,username' })]
       : (await get(env, token, 'me/assigned_instagram_accounts', { fields: 'id,username' })).data || [];
   } catch (e) {
-    throw new HttpError(400, 'Meta rejected the token. ' + e.message);
+    const hint = /instagram_basic|permission|manage the object/i.test(e.message)
+      ? ' This usually means the token was made for a different Instagram account, or this account has not accepted its tester invite. Generate the token again for this exact account, leave Account ID empty, and try again.'
+      : '';
+    throw new HttpError(400, `Meta rejected the token while ${accountId ? 'looking up the Account ID' : 'listing accounts'}. ${e.message}${hint} [${await diagnose(env, token)}]`);
   }
   const wanted = String(username || '').trim().replace(/^@/, '').toLowerCase();
   if (wanted) accounts = accounts.filter((a) => a.username?.toLowerCase() === wanted);
@@ -53,10 +77,17 @@ export async function connect(env, { token, brandId, username, accountId }) {
 
 const tokenOf = async (env, channel) => (await decrypt(env, channel.tokens)).access;
 
-export async function createReel(env, channel, videoUrl, caption, trial = false) {
-  // a trial reel goes to non-followers first; Instagram shares it with everyone if it does well
-  const extra = trial ? { trial_params: JSON.stringify({ graduation_strategy: 'SS_PERFORMANCE' }) } : {};
-  const r = await post(env, await tokenOf(env, channel), `${channel.external_id}/media`, { media_type: 'REELS', video_url: videoUrl, caption, ...extra });
+export async function createReel(env, channel, videoUrl, caption, options = {}) {
+  const params = options.story
+    ? { media_type: 'STORIES', video_url: videoUrl }
+    : { media_type: 'REELS', video_url: videoUrl, caption };
+  if (!options.story) {
+    // a trial reel goes to non-followers first; Instagram shares it with everyone if it does well
+    if (options.trial) params.trial_params = JSON.stringify({ graduation_strategy: 'SS_PERFORMANCE' });
+    if (options.coverMs != null) params.thumb_offset = String(options.coverMs);
+    if (options.collaborators?.length) params.collaborators = JSON.stringify(options.collaborators);
+  }
+  const r = await post(env, await tokenOf(env, channel), `${channel.external_id}/media`, params);
   return r.id;
 }
 

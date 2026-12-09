@@ -171,3 +171,13 @@ details summary{cursor:pointer;color:var(--violet);font-weight:600;margin-top:12
 .note{background:var(--soft);border-radius:14px;padding:4px 16px;margin-top:12px}
 h4{margin:10px 0 4px;font-size:14px}
 .two{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:20px}
+
+.card input+.line,.video .line+.line{margin-top:10px}
+
+.order{margin-bottom:10px}
+
+#pairs select,#pairs .row{max-width:100%;min-width:0}
+#pairs details>summary{cursor:pointer;margin:14px 0 6px;font-weight:600}
+#pairs .row{padding:8px 0;border-top:1px solid #eceaf6}
+#pairs,#pairs .card,#pairs .line{min-width:0;max-width:100%}
+#pairs select{width:100%;text-overflow:ellipsis}
