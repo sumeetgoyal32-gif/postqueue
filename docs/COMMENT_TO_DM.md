@@ -1,6 +1,6 @@
 # Comment to get a link by DM (beta)
 
-**Status: built and covered by automated tests with fake Meta calls. Not yet tried against real Meta.** Webhook delivery, the signature header and the private-reply call are written from Meta's documentation and need a real test (steps at the bottom). Try it on a small account first.
+**Status: tested on a real Instagram account.** The signed webhook, keyword match and private reply were confirmed working end to end (December 2026). Not yet tried on a real account: the optional public reply, the one-post-only rule, the daily cap and failure cases (these are covered by automated tests with fake Meta calls). Try it on a small account first.
 
 ## What it does
 A viewer comments a keyword (for example `LINK`) on a Reel. PostQueue sends that person **one private message** with the link you chose, and can optionally post a short public reply under their comment.

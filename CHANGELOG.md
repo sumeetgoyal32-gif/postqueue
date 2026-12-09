@@ -1,7 +1,7 @@
 # Changelog
 
 ## Unreleased
-- Comment-to-DM (beta): someone comments your word on a Reel and gets one private message with your link. Rules, daily cap and a results log on the Accounts screen. Needs two secrets and Meta webhook setup: see docs/COMMENT_TO_DM.md. Tested with fake Meta calls only.
+- Comment-to-DM (beta): someone comments your word on a Reel and gets one private message with your link. Rules, daily cap and a results log on the Accounts screen. Needs two secrets and Meta webhook setup: see docs/COMMENT_TO_DM.md. Confirmed working on a real Instagram account; public reply and per-post rules are covered by tests only. The webhook uses its own `META_WEBHOOK_APP_SECRET`.
 
 ## 1.0.0
 First public release.
