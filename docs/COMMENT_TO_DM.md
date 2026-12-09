@@ -17,7 +17,7 @@ Sources: Meta's [private replies](https://developers.facebook.com/docs/instagram
 
 ## What it needs
 1. **Permissions** on the Instagram token: `instagram_manage_comments` and `instagram_manage_messages` (with Unified Login, the `comments` and `messages` webhook fields use these). Add them to the Unified Login configuration in your Meta app, then generate a new token for each account. Today's tokens do not have them.
-2. **A webhook.** Meta calls a public address on your Worker whenever someone comments. This needs a new route (suggested `/webhooks/instagram`) that answers Meta's verification check and checks each notification's signature using your app secret. New secret: a verify token (`META_WEBHOOK_VERIFY_TOKEN`), plus the existing `META_APP_SECRET`.
+2. **A webhook.** Meta calls a public address on your Worker whenever someone comments. This needs a new route (suggested `/webhooks/instagram`) that answers Meta's verification check and checks each notification's signature using your app secret. New secret: a verify token (`META_WEBHOOK_VERIFY_TOKEN`), plus `META_WEBHOOK_APP_SECRET`.
 3. **Access level.** Meta says Advanced Access (app review) is needed when your app serves Instagram accounts you do not own or manage. For your own accounts it should not be, but confirm in the Meta dashboard before relying on it.
 
 ## How it is built
@@ -39,7 +39,7 @@ Code: `src/dm.js` (webhook, rules, log), `privateReply` and `publicReply` in `sr
 - Turn it off by default, with one switch per account.
 
 ## Set it up and test it
-0. Deploy, then set two secrets: `npx wrangler secret put META_WEBHOOK_VERIFY_TOKEN` (any long random text) and `npx wrangler secret put META_APP_SECRET` (your Meta app secret). Until both exist the webhook address answers 503.
+0. Deploy, then set two secrets: `npx wrangler secret put META_WEBHOOK_VERIFY_TOKEN` (any long random text) and `npx wrangler secret put META_WEBHOOK_APP_SECRET` (the app secret of the Meta app that sends the webhook; do not use META_APP_SECRET, it would sign every other API call too). Until both exist the webhook address answers 503.
 1. In Meta's dashboard, add the permissions, make a fresh token for each account and reconnect it. Open **Webhooks**, choose **Instagram**, paste the callback address shown in the card and your verify token, subscribe to **comments**, and turn webhooks on for each account.
 1b. In the app, open Accounts, **Comment for a link**, add a rule (the word, the message with your link) and save.
 2. Use a **second personal Instagram account** to comment the keyword on a test Reel.

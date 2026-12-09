@@ -4,6 +4,9 @@ import { HttpError, safeEqual } from './util.js';
 import { privateReply, publicReply } from './instagram.js';
 
 const DAY = 86400000;
+// The webhook secret is kept apart from META_APP_SECRET, which also signs every API call (appsecret_proof)
+// and breaks them if it belongs to a different Meta app than the tokens.
+export const hookSecret = (env) => env.META_WEBHOOK_APP_SECRET || env.META_APP_SECRET;
 export const DAILY_CAP = 100; // private replies per account per rolling 24 hours
 
 export async function ensureDm(env) {
@@ -33,7 +36,7 @@ export function hasKeyword(text, keyword) {
 
 // Meta calls this address. GET proves we own it; POST carries comments, signed with the app secret.
 export async function webhook(req, env) {
-  if (!env.META_WEBHOOK_VERIFY_TOKEN || !env.META_APP_SECRET) throw new HttpError(503, 'Not set up');
+  if (!env.META_WEBHOOK_VERIFY_TOKEN || !hookSecret(env)) throw new HttpError(503, 'Not set up');
   const url = new URL(req.url);
   if (req.method === 'GET') {
     const ok = url.searchParams.get('hub.mode') === 'subscribe' && safeEqual(url.searchParams.get('hub.verify_token') || '', env.META_WEBHOOK_VERIFY_TOKEN);
@@ -42,7 +45,7 @@ export async function webhook(req, env) {
   if (req.method !== 'POST') throw new HttpError(405, 'Not allowed');
   const raw = await req.text();
   const given = (req.headers.get('x-hub-signature-256') || '').replace(/^sha256=/, '');
-  if (!given || !safeEqual(given, await hmac(env.META_APP_SECRET, raw))) return new Response('Forbidden', { status: 403 });
+  if (!given || !safeEqual(given, await hmac(hookSecret(env), raw))) return new Response('Forbidden', { status: 403 });
   let body;
   try { body = JSON.parse(raw); } catch { return new Response('Bad request', { status: 400 }); }
   await ensureDm(env);
@@ -94,7 +97,7 @@ export async function overview(env, origin) {
     WHERE c.platform='instagram' AND c.external_id NOT LIKE 'manual:%' AND h.scheduled=0 ORDER BY h.at DESC LIMIT 60`).all()).results;
   return {
     url: `${origin}/webhooks/instagram`,
-    secrets: { verifyToken: !!env.META_WEBHOOK_VERIFY_TOKEN, appSecret: !!env.META_APP_SECRET },
+    secrets: { verifyToken: !!env.META_WEBHOOK_VERIFY_TOKEN, appSecret: !!hookSecret(env) },
     cap: DAILY_CAP, rules, log, posts,
   };
 }

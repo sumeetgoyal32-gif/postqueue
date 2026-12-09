@@ -555,8 +555,10 @@ test('comment to DM: signed webhook, keyword rule, one message per comment, publ
 
   // not set up yet: the address stays closed
   assert.equal((await worker.fetch(new Request(ORIGIN + '/webhooks/instagram'), env)).status, 503);
-  env.META_WEBHOOK_VERIFY_TOKEN = 'verify-me'; env.META_APP_SECRET = 'app-secret-x';
+  env.META_WEBHOOK_VERIFY_TOKEN = 'verify-me'; env.META_WEBHOOK_APP_SECRET = 'app-secret-x';
   try {
+    // the webhook secret never turns on appsecret_proof for normal calls
+    assert.ok(!calls.some((c) => c.url.includes('appsecret_proof')));
     // Meta's ownership check
     const ok = await worker.fetch(new Request(ORIGIN + '/webhooks/instagram?hub.mode=subscribe&hub.verify_token=verify-me&hub.challenge=4242'), env);
     assert.equal(await ok.text(), '4242');
@@ -625,6 +627,6 @@ test('comment to DM: signed webhook, keyword rule, one message per comment, publ
     await jsonReq('/api/dm/rule/delete', { method: 'POST', body: { id } });
     assert.equal((await jsonReq('/api/dm')).rules.length, 0);
   } finally {
-    delete env.META_WEBHOOK_VERIFY_TOKEN; delete env.META_APP_SECRET;
+    delete env.META_WEBHOOK_VERIFY_TOKEN; delete env.META_WEBHOOK_APP_SECRET;
   }
 });

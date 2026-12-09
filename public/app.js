@@ -693,7 +693,7 @@ function dmCard() {
       !accounts.length ? el('p', { className: 'mute' }, 'Connect an Instagram account above first.') : null,
       el('details', { open: !ready }, el('summary', {}, ready ? 'Setup (done)' : 'Setup needed'),
         el('div', { className: 'row' },
-          el('p', { className: ready ? 'ok' : 'warn' }, ready ? 'The two secrets are set.' : 'Set both secrets first: run npx wrangler secret put META_WEBHOOK_VERIFY_TOKEN (any long random text) and npx wrangler secret put META_APP_SECRET (your Meta app secret), then deploy.'),
+          el('p', { className: ready ? 'ok' : 'warn' }, ready ? 'The two secrets are set.' : 'Set both secrets first: run npx wrangler secret put META_WEBHOOK_VERIFY_TOKEN (any long random text) and npx wrangler secret put META_WEBHOOK_APP_SECRET (the app secret of the Meta app that sends the webhook), then deploy.'),
           el('p', { className: 'mute' }, 'In your Meta app: add the permissions instagram_manage_comments and instagram_manage_messages to your login configuration and make new tokens. Then open Webhooks, choose Instagram, set the callback address below and your verify token, subscribe to "comments", and switch on webhooks for each account.'),
           el('div', { className: 'line' }, el('code', {}, d.url), el('button', { onclick: () => navigator.clipboard.writeText(d.url).then(() => toast('Copied'), () => toast('Copy it from the text')) }, 'Copy')))),
       ...d.rules.map((r) => el('div', { className: 'row' }, el('div', { className: 'line' },
