@@ -1,0 +1,14 @@
+name: Feature idea
+description: Something PostQueue should do.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem are you trying to solve?
+      description: Describe the situation first, then the feature. Real examples help most.
+    validations: {required: true}
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like it to do?

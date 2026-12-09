@@ -1,0 +1,28 @@
+name: Add a platform
+description: Propose or claim a new platform (TikTok, Bluesky, Threads, X, LinkedIn, ...).
+labels: [platform]
+body:
+  - type: input
+    id: platform
+    attributes:
+      label: Platform
+    validations: {required: true}
+  - type: textarea
+    id: api
+    attributes:
+      label: Official API for scheduled video posts
+      description: Link the docs. No scraping and no password logins; official APIs only.
+    validations: {required: true}
+  - type: dropdown
+    id: free
+    attributes:
+      label: Can it be tested for free?
+      options: ["Yes", "Needs a paid plan or app review", "Not sure"]
+    validations: {required: true}
+  - type: checkboxes
+    id: who
+    attributes:
+      label: Who will build it?
+      options:
+        - label: I will build it, following docs/ADD_A_PLATFORM.md
+        - label: I am only suggesting it
