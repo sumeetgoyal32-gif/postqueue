@@ -42,6 +42,7 @@ function r2() {
 
 const calls = [];
 let publishFails = null;
+let dmFails = false;
 let videoNow = { status: { uploadStatus: 'processed', privacyStatus: 'public' }, processingDetails: { processingStatus: 'succeeded' } };
 globalThis.fetch = async (input, init = {}) => {
   const url = String(input);
@@ -70,6 +71,11 @@ globalThis.fetch = async (input, init = {}) => {
       : ok({ success: true });
   }
   if (url.startsWith('https://rupload.facebook.com/')) return ok({ success: true });
+  if (url.endsWith('/123/messages')) {
+    if (dmFails) return new Response(JSON.stringify({ error: { message: 'Not allowed to message this user' } }), { status: 400 });
+    return ok({ recipient_id: 'u1', message_id: 'm1' });
+  }
+  if (url.endsWith('/c100/replies')) return ok({ id: 'r1' });
   if (url.includes('/v9?fields=status')) {
     const finished = calls.some((c) => String(c.init.body).includes('upload_phase=finish'));
     return ok({ status: { uploading_phase: { status: 'complete' }, publishing_phase: { status: finished ? 'complete' : 'not_started' } } });
@@ -533,4 +539,92 @@ test('add many hand-scheduled posts, including for an account with no login', as
   assert.equal(env.DB.raw.prepare("SELECT status FROM posts WHERE title='Mine'").get().status, 'published');
   await jsonReq(`/api/channels/${id}`, { method: 'DELETE' });
   assert.equal(env.DB.raw.prepare('SELECT COUNT(*) AS n FROM posts WHERE channel_id=?').get(id).n, 0);
+});
+
+test('comment to DM: signed webhook, keyword rule, one message per comment, public reply, safe failures', async () => {
+  const sign = async (text) => {
+    const key = await crypto.subtle.importKey('raw', new TextEncoder().encode('app-secret-x'), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    return 'sha256=' + [...new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(text)))].map((b) => b.toString(16).padStart(2, '0')).join('');
+  };
+  const hook = async (comment, { sig, account = '123' } = {}) => {
+    const body = JSON.stringify({ object: 'instagram', entry: [{ id: account, time: 1, changes: [{ field: 'comments', value: comment }] }] });
+    return worker.fetch(new Request(ORIGIN + '/webhooks/instagram', { method: 'POST', body, headers: { 'x-hub-signature-256': sig ?? (await sign(body)) } }), env);
+  };
+  const sends = () => calls.filter((c) => c.url.endsWith('/123/messages'));
+  const channel = env.DB.raw.prepare("SELECT id FROM channels WHERE external_id='123'").get().id;
+
+  // not set up yet: the address stays closed
+  assert.equal((await worker.fetch(new Request(ORIGIN + '/webhooks/instagram'), env)).status, 503);
+  env.META_WEBHOOK_VERIFY_TOKEN = 'verify-me'; env.META_APP_SECRET = 'app-secret-x';
+  try {
+    // Meta's ownership check
+    const ok = await worker.fetch(new Request(ORIGIN + '/webhooks/instagram?hub.mode=subscribe&hub.verify_token=verify-me&hub.challenge=4242'), env);
+    assert.equal(await ok.text(), '4242');
+    assert.equal((await worker.fetch(new Request(ORIGIN + '/webhooks/instagram?hub.mode=subscribe&hub.verify_token=nope&hub.challenge=1'), env)).status, 403);
+
+    // rules need a word, a message and a connected account; manual accounts are refused
+    assert.equal((await req('/api/dm/rule', { method: 'POST', body: { channelId: channel, keyword: '!!', message: 'Here is the link' } })).status, 400);
+    assert.equal((await req('/api/dm/rule', { method: 'POST', body: { channelId: channel, keyword: 'LINK', message: 'x' } })).status, 400);
+    const { id } = await jsonReq('/api/dm/rule', { method: 'POST', body: { channelId: channel, keyword: 'link', message: 'Here you go: https://example.com/guide', reply: 'Sent, check your DMs' } });
+    const view = await jsonReq('/api/dm');
+    assert.equal(view.rules.length, 1);
+    assert.equal(view.secrets.verifyToken, true);
+    assert.match(view.url, /\/webhooks\/instagram$/);
+
+    // a forged or unsigned call does nothing
+    const before = sends().length;
+    assert.equal((await hook({ id: 'c100', text: 'link', from: { id: 'u1' } }, { sig: 'sha256=00' })).status, 403);
+    assert.equal(sends().length, before);
+
+    // another word, our own comment and a reply to someone: nothing is sent
+    await hook({ id: 'c101', text: 'nice video', from: { id: 'u1' } });
+    await hook({ id: 'c102', text: 'link', from: { id: '123' } });
+    await hook({ id: 'c103', text: 'link', from: { id: 'u1' }, parent_id: 'c1' });
+    await hook({ id: 'c104', text: 'linking things', from: { id: 'u1' } });
+    assert.equal(sends().length, before);
+
+    // the keyword, anywhere in a sentence: one private message and one public reply
+    assert.equal((await hook({ id: 'c100', text: 'Send me the LINK please!', from: { id: 'u1' }, media: { id: 'm9' } })).status, 200);
+    assert.equal(sends().length, before + 1);
+    const body = new URLSearchParams(String(sends().at(-1).init.body));
+    assert.deepEqual(JSON.parse(body.get('recipient')), { comment_id: 'c100' });
+    assert.match(JSON.parse(body.get('message')).text, /example\.com\/guide/);
+    assert.ok(calls.some((c) => c.url.endsWith('/c100/replies')));
+    assert.equal(env.DB.raw.prepare("SELECT status FROM dm_log WHERE comment_id='c100'").get().status, 'sent');
+
+    // Meta repeats the same notification: no second message
+    await hook({ id: 'c100', text: 'link', from: { id: 'u1' } });
+    assert.equal(sends().length, before + 1);
+
+    // a rule limited to one post ignores comments on others
+    await jsonReq('/api/dm/rule', { method: 'POST', body: { id, channelId: channel, keyword: 'link', mediaId: '555', message: 'Here you go: https://example.com/guide' } });
+    await hook({ id: 'c200', text: 'link', from: { id: 'u2' }, media: { id: '777' } });
+    assert.equal(sends().length, before + 1);
+    await hook({ id: 'c201', text: 'link', from: { id: 'u3' }, media: { id: '555' } });
+    assert.equal(sends().length, before + 2);
+
+    // Meta refuses: it is recorded, shown, and never retried
+    dmFails = true;
+    await hook({ id: 'c300', text: 'link', from: { id: 'u4' }, media: { id: '555' } });
+    await hook({ id: 'c300', text: 'link', from: { id: 'u4' }, media: { id: '555' } });
+    dmFails = false;
+    const failed = env.DB.raw.prepare("SELECT status, error FROM dm_log WHERE comment_id='c300'").get();
+    assert.equal(failed.status, 'failed');
+    assert.match(failed.error, /Not allowed/);
+    assert.equal(sends().length, before + 3);
+
+    // the daily limit
+    env.DB.raw.prepare("UPDATE dm_log SET status='sent', at=? WHERE status IN ('failed')").run(Date.now());
+    for (let i = 0; i < 100; i++) env.DB.raw.prepare("INSERT INTO dm_log (comment_id, rule_id, channel_id, at, status) VALUES (?,?,?,?, 'sent')").run('bulk' + i, id, channel, Date.now());
+    await hook({ id: 'c400', text: 'link', from: { id: 'u5' }, media: { id: '555' } });
+    assert.equal(env.DB.raw.prepare("SELECT status FROM dm_log WHERE comment_id='c400'").get().status, 'skipped');
+
+    // no token or secret ever appears in the stored log
+    const logged = JSON.stringify(env.DB.raw.prepare('SELECT * FROM dm_log').all());
+    assert.ok(!logged.includes('app-secret-x'));
+    await jsonReq('/api/dm/rule/delete', { method: 'POST', body: { id } });
+    assert.equal((await jsonReq('/api/dm')).rules.length, 0);
+  } finally {
+    delete env.META_WEBHOOK_VERIFY_TOKEN; delete env.META_APP_SECRET;
+  }
 });

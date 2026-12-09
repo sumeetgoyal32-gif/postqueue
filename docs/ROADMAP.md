@@ -31,7 +31,7 @@ What PostQueue can do with the logins it already has, what needs a new permissio
 | YouTube watch percentage, subscribers gained, shares | `yt-analytics.readonly`, enable YouTube Analytics API, reconnect |
 | Add to playlists, read and reply to YouTube comments | `youtube.force-ssl`, reconnect |
 | Reply to Instagram comments | `instagram_manage_comments`, new token |
-| "Comment LINK, get a DM" | Comment and messaging permissions plus webhooks. Plan and rules: [COMMENT_TO_DM.md](COMMENT_TO_DM.md). Not built or tested yet |
+| "Comment LINK, get a DM" | Comment and messaging permissions plus webhooks. Built (beta): [COMMENT_TO_DM.md](COMMENT_TO_DM.md). Tested with fake Meta calls, not yet on a real account |
 | Connect another Instagram account | Its own token |
 | Cross-post to a Facebook Page | A Page and its token |
 

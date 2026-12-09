@@ -55,7 +55,7 @@ PostQueue is deliberately narrow: short video on a few platforms, done well and 
 
 PostQueue was built by one person working with Claude (an AI assistant from Anthropic), writing the code and tests together. The author set the requirements, ran it on his own accounts, and reviews what ships. There is an automated test suite (`npm test`, 30+ tests against fake platform APIs) that runs on every change. Treat it like any young open-source project: read the code before trusting it with your accounts, and report what you find.
 
-**Not yet verified against real services:** the Claude connector inside claude.ai, covers, collaborators and Story sharing on real posts, and Meta's AI translation after an API publish. Facebook Page posting is in beta. See [the roadmap](docs/ROADMAP.md) for what needs extra permissions.
+**Not yet verified against real services:** comment-to-DM (beta), the Claude connector inside claude.ai, covers, collaborators and Story sharing on real posts, and Meta's AI translation after an API publish. Facebook Page posting is in beta. See [the roadmap](docs/ROADMAP.md) for what needs extra permissions.
 
 ## Posting strategy
 
@@ -283,7 +283,7 @@ Get the new files (`git pull`, or download again and copy over, keeping your `wr
 
 ## 🤝 Contributing
 
-Ideas, bug reports and new platforms are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md); to add a platform, follow [docs/ADD_A_PLATFORM.md](docs/ADD_A_PLATFORM.md) and open an **Add a platform** issue first. Wanted: TikTok, Bluesky, Threads, X, LinkedIn (some need paid API access: say so in the issue), and the planned [comment-to-DM automation](docs/COMMENT_TO_DM.md) ("comment LINK, get the link in your DMs"). Security problems: see [SECURITY.md](SECURITY.md). Releases are listed in [CHANGELOG.md](CHANGELOG.md).
+Ideas, bug reports and new platforms are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md); to add a platform, follow [docs/ADD_A_PLATFORM.md](docs/ADD_A_PLATFORM.md) and open an **Add a platform** issue first. Wanted: TikTok, Bluesky, Threads, X, LinkedIn (some need paid API access: say so in the issue), and testers for the new [comment-to-DM automation](docs/COMMENT_TO_DM.md) ("comment LINK, get the link in your DMs", beta, not yet tried on a real account). Security problems: see [SECURITY.md](SECURITY.md). Releases are listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 [MIT](LICENSE)

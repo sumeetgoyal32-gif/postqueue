@@ -666,7 +666,51 @@ function renderChannels() {
         el('button', { onclick: (e) => { const f = e.target.closest('.card').querySelector('.igform'); f.hidden = !f.hidden; } }, '+ Connect Instagram'),
         el('button', { onclick: (e) => { const f = e.target.closest('.card').querySelector('.fbform'); f.hidden = !f.hidden; } }, '+ Connect Facebook Page (beta)')),
       instagramForm(b), facebookForm(b));
-  }), alertsCard(), claudeCard());
+  }), dmCard(), alertsCard(), claudeCard());
+}
+
+// "Comment a word, get the link in your DMs" (beta): rules, setup help and recent results
+function dmCard() {
+  const card = el('div', { className: 'card' });
+  const accounts = state.channels.filter((c) => c.platform === 'instagram' && !c.manual);
+  const draw = async () => {
+    let d;
+    try { d = await api('dm'); } catch (e) { card.replaceChildren(el('h2', {}, 'Comment for a link (beta)'), el('p', { className: 'bad' }, e.message)); return; }
+    const ready = d.secrets.verifyToken && d.secrets.appSecret;
+    const run = (fn, ok) => async () => { try { await fn(); if (ok) toast(ok); await draw(); } catch (e) { toast(e.message); } };
+    const account = el('select', {}, accounts.map((c) => el('option', { value: c.id }, c.name)));
+    const word = el('input', { type: 'text', placeholder: 'Word people comment, for example LINK' });
+    const post = el('select', {});
+    const fillPosts = () => post.replaceChildren(el('option', { value: '' }, 'Any post'), ...d.posts.filter((p) => String(p.channel_id) === account.value).slice(0, 25).map((p) => el('option', { value: p.external_id }, (p.title || 'Untitled').slice(0, 50))));
+    account.addEventListener('change', fillPosts); fillPosts();
+    const message = el('textarea', { rows: 3, placeholder: 'The message they receive, with your link. Say what it is, for example: Here is the guide you asked for: https://...' });
+    const reply = el('input', { type: 'text', placeholder: 'Optional short public reply, for example: Sent, check your DMs' });
+    const save = run(() => api('dm/rule', { channelId: Number(account.value), keyword: word.value, mediaId: post.value || null, message: message.value, reply: reply.value }), 'Rule saved');
+    const when = (t) => new Date(t).toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+    card.replaceChildren(
+      el('h2', {}, 'Comment for a link (beta)'),
+      el('p', { className: 'mute' }, 'When someone comments your word on a Reel, they get one private message with your link. Meta allows one message per comment, within 7 days. Not tested on a real account yet: try it on a small one first.'),
+      !accounts.length ? el('p', { className: 'mute' }, 'Connect an Instagram account above first.') : null,
+      el('details', { open: !ready }, el('summary', {}, ready ? 'Setup (done)' : 'Setup needed'),
+        el('div', { className: 'row' },
+          el('p', { className: ready ? 'ok' : 'warn' }, ready ? 'The two secrets are set.' : 'Set both secrets first: run npx wrangler secret put META_WEBHOOK_VERIFY_TOKEN (any long random text) and npx wrangler secret put META_APP_SECRET (your Meta app secret), then deploy.'),
+          el('p', { className: 'mute' }, 'In your Meta app: add the permissions instagram_manage_comments and instagram_manage_messages to your login configuration and make new tokens. Then open Webhooks, choose Instagram, set the callback address below and your verify token, subscribe to "comments", and switch on webhooks for each account.'),
+          el('div', { className: 'line' }, el('code', {}, d.url), el('button', { onclick: () => navigator.clipboard.writeText(d.url).then(() => toast('Copied'), () => toast('Copy it from the text')) }, 'Copy')))),
+      ...d.rules.map((r) => el('div', { className: 'row' }, el('div', { className: 'line' },
+        el('span', {}, el('strong', {}, `"${r.keyword}"`), ` on ${r.account}, ${r.media_id ? 'one post' : 'any post'}`),
+        el('span', {},
+          el('button', { onclick: run(() => api('dm/rule', { id: r.id, channelId: r.channel_id, keyword: r.keyword, mediaId: r.media_id, message: r.message, reply: r.reply, enabled: !r.enabled }), r.enabled ? 'Paused' : 'On') }, r.enabled ? 'Pause' : 'Turn on'),
+          ' ', el('button', { onclick: () => confirm('Delete this rule?') && run(() => api('dm/rule/delete', { id: r.id }))() }, 'Delete'))),
+        el('div', { className: 'mute' }, r.message.slice(0, 140) + (r.enabled ? '' : '  (paused)')))),
+      accounts.length ? el('div', { className: 'row' }, el('strong', {}, 'New rule'), account, word, post, message, reply,
+        el('div', {}, el('button', { className: 'primary', onclick: save }, 'Save rule')),
+        el('p', { className: 'mute' }, `Safety: it answers only people who type your word, once per comment, at most ${d.cap} messages a day per account.`)) : null,
+      d.log.length ? el('div', { className: 'row' }, el('strong', {}, 'Recent'),
+        ...d.log.map((l) => el('div', { className: 'line' }, el('span', { className: 'mute' }, `${when(l.at)}  ${l.account || ''}  "${l.keyword || ''}"`),
+          el('span', { className: l.status === 'sent' ? 'ok' : l.status === 'failed' ? 'bad' : 'warn' }, l.status === 'failed' ? `Failed: ${l.error || ''}` : l.status === 'skipped' ? l.error : 'Sent')))) : null);
+  };
+  draw();
+  return card;
 }
 
 function claudeCard() {

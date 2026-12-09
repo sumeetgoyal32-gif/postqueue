@@ -99,6 +99,16 @@ export async function publish(env, channel, containerId) {
   return r.id;
 }
 
+// One private message to someone who commented (Meta allows one per comment, within 7 days)
+export async function privateReply(env, channel, commentId, text) {
+  return post(env, await tokenOf(env, channel), `${channel.external_id}/messages`, { recipient: JSON.stringify({ comment_id: commentId }), message: JSON.stringify({ text }) });
+}
+
+// A short public reply under the comment
+export async function publicReply(env, channel, commentId, text) {
+  return post(env, await tokenOf(env, channel), `${commentId}/replies`, { message: text });
+}
+
 export async function history(env, channel) {
   const token = await tokenOf(env, channel);
   const media = await get(env, token, `${channel.external_id}/media`, { fields: 'id,caption,media_type,timestamp,like_count,comments_count,permalink', limit: '25' });

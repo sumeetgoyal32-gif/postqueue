@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- Comment-to-DM (beta): someone comments your word on a Reel and gets one private message with your link. Rules, daily cap and a results log on the Accounts screen. Needs two secrets and Meta webhook setup: see docs/COMMENT_TO_DM.md. Tested with fake Meta calls only.
+
 ## 1.0.0
 First public release.
 

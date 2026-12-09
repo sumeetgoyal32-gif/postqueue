@@ -5,6 +5,7 @@ import { tick, syncChannel, releaseMedia, ensureMetrics, ensureTrials } from './
 import { nextSlots, slotOnDay, dayAllowed } from './slots.js';
 import * as pairing from './pairs.js';
 import * as mcp from './mcp.js';
+import * as dm from './dm.js';
 import { ensureExtras, setExtra, getExtra, usernames, saveAlerts, go } from './extras.js';
 import { json, HttpError, sign, safeEqual, seal, unseal } from './util.js';
 
@@ -359,6 +360,10 @@ async function api(req, env, url) {
     return json({ added, skipped: list.length - added });
   }
 
+  if (path === 'dm' && method === 'GET') return json(await dm.overview(env, url.origin));
+  if (path === 'dm/rule' && method === 'POST') return json(await dm.saveRule(env, await req.json()));
+  if (path === 'dm/rule/delete' && method === 'POST') { await dm.deleteRule(env, (await req.json()).id); return json({ ok: true }); }
+
   if (path === 'channels/manual' && method === 'POST') {
     const v = await req.json();
     const name = String(v.name || '').replace(/[<>]/g, '').trim().slice(0, 60);
@@ -485,6 +490,7 @@ export default {
     try {
       if (url.pathname.startsWith('/api/')) return await api(req, env, url);
       if (url.pathname.startsWith('/auth/')) return await oauth(req, env, url);
+      if (url.pathname === '/webhooks/instagram') return await dm.webhook(req, env);
       if (url.pathname.startsWith('/media/')) return await media(req, env, url);
       if (url.pathname === '/mcp' || url.pathname.startsWith('/mcp/')) return await mcp.handle(req, env, url, { state, timeline, nextSlots, ensureMetrics });
       if (url.pathname.startsWith('/go/')) return await go(req, env, url);
