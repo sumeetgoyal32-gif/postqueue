@@ -12,6 +12,11 @@ What PostQueue can do with the logins it already has, what needs a new permissio
 | Paid promotion label | New post, YouTube | Tick it for anything paid or gifted. |
 | Hindi title and description | New post, YouTube | Written by Gemini; read it before scheduling. Text only, not dubbed audio. |
 | Spoken language | New post, YouTube | Tells YouTube which language the video is in. |
+| YouTube tags and category | New post, YouTube | Tags start from your caption's hashtags; edit them. Pick the category once per video. |
+| Tag people | New post, Instagram row, More options | Usernames, separated by commas. |
+| Place | New post, Instagram row, More options | Needs the number of the place's Facebook Page. Instagram has no place search for apps like this. |
+| Name for the original audio | New post, Instagram row, More options | Can only be set once per Reel. |
+| Instagram AI label | New post, Instagram row, More options | Also switched on when you tick the YouTube "realistic AI" box for the same video. |
 | "Also do in the app" reminder | Queue | Dubbing, related video and Instagram translation cannot be set from outside the apps. |
 | Check that YouTube really published | Automatic | Shows rejected, failed, removed or still-private videos in the queue. Does not reliably detect copyright blocks. |
 | Alerts for failures and an empty queue | Accounts | Paste a Discord, Slack or ntfy.sh address. |
@@ -42,7 +47,9 @@ Do these in one go: add every permission first, then reconnect each account once
 - Trending or licensed music.
 - Dubbed audio tracks (YouTube Studio). Check that auto-dubbing is on there.
 - A Short's related-video link and pinned comment.
-- Instagram's translation toggle and AI label (no API setting found).
+- Instagram's translation toggle (no API setting found).
+- Filters, shopping tags, stickers and Instagram's music library (not offered through Meta's API for this kind of login), and YouTube end screens and cards (not in YouTube's upload API).
+- The Instagram paid-partnership label: the API needs the partner's account ID, which is not built yet.
 - Reels you schedule inside the Instagram app: add them to PostQueue by hand so the calendar knows.
 
 ## One setting to check

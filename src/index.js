@@ -6,7 +6,7 @@ import { nextSlots, slotOnDay, dayAllowed } from './slots.js';
 import * as pairing from './pairs.js';
 import * as mcp from './mcp.js';
 import * as dm from './dm.js';
-import { ensureExtras, setExtra, getExtra, usernames, saveAlerts, go } from './extras.js';
+import { ensureExtras, setExtra, getExtra, usernames, cleanIgOpts, saveAlerts, go } from './extras.js';
 import { json, HttpError, sign, safeEqual, seal, unseal } from './util.js';
 
 const SESSION = 30 * 86400000;
@@ -323,7 +323,8 @@ async function api(req, env, url) {
       await ensureExtras(env);
       const collaborators = usernames(v.collaborators);
       const coverMs = Number.isFinite(v.coverMs) ? Math.max(0, Math.round(v.coverMs)) : null;
-      await setExtra(env, row.meta.last_row_id, { cover_ms: coverMs, collaborators: collaborators.length ? JSON.stringify(collaborators) : null });
+      const opts = cleanIgOpts(v);
+      await setExtra(env, row.meta.last_row_id, { cover_ms: coverMs, collaborators: collaborators.length ? JSON.stringify(collaborators) : null, ig_opts: opts ? JSON.stringify(opts) : null });
       if (v.story) {
         const story = await env.DB.prepare("INSERT INTO posts (channel_id, file_name, title, publish_at, status, media_key, updated_at) VALUES (?,?,?,?,'scheduled',?,?)")
           .bind(channel.id, String(v.fileName || ''), `Story: ${caption.split('\n')[0]}`.slice(0, 100), v.publishAt, v.key, Date.now()).run();

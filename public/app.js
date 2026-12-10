@@ -113,7 +113,7 @@ function addFiles(files) {
   // a file picker hands them over in any order, so start sorted by name (video 2 before video 10)
   for (const file of [...files].sort((a, b) => byName(a.name, b.name))) {
     if (!/\.(mp4|mov)$/i.test(file.name)) { toast(`${file.name}: use MP4 or MOV`); continue; }
-    const v = { key: crypto.randomUUID(), file, src: URL.createObjectURL(file), note: '', picked: new Set(), rows: null, madeForKids: false, synthetic: false, paid: false, hindi: false, lang: 'en', cover: null };
+    const v = { key: crypto.randomUUID(), file, src: URL.createObjectURL(file), note: '', picked: new Set(), rows: null, madeForKids: false, synthetic: false, paid: false, hindi: false, lang: 'en', category: '22', cover: null };
     if (pendingPair) { v.pair = pendingPair.item; togglePick(v, channel(pendingPair.channelId)); pendingPair = null; }
     videos.push(v);
   }
@@ -219,6 +219,8 @@ function videoCard(v, index = 0) {
         check('paid', 'Paid promotion'),
         el('label', { className: 'mute' }, 'Spoken language ', el('select', { value: v.lang, onchange: (e) => change(v, () => { v.lang = e.target.value; if (v.lang === 'hi') v.hindi = false; }) },
           el('option', { value: 'en' }, 'English'), el('option', { value: 'hi' }, 'Hindi'), el('option', { value: '' }, 'No speech'))),
+        el('label', { className: 'mute' }, 'Category ', el('select', { onchange: (e) => (v.category = e.target.value) },
+          YT_CATEGORIES.map(([id, name]) => el('option', { value: id, selected: v.category === id }, name)))),
         v.lang === 'en' && el('label', { className: 'mute' }, el('input', { type: 'checkbox', checked: v.hindi, onchange: (e) => change(v, () => (v.hindi = e.target.checked)) }), ' Add Hindi title and description')),
       (v.rows || []).map((r) => rowView(r))));
 }
@@ -244,6 +246,12 @@ async function grabCover(v, video) {
   renderVideos();
 }
 
+// YouTube's category numbers, the ones that suit Shorts
+const YT_CATEGORIES = [['22', 'People & Blogs'], ['24', 'Entertainment'], ['23', 'Comedy'], ['27', 'Education'], ['28', 'Science & Technology'], ['26', 'Howto & Style'],
+  ['10', 'Music'], ['20', 'Gaming'], ['17', 'Sports'], ['19', 'Travel & Events'], ['15', 'Pets & Animals'], ['2', 'Autos & Vehicles'], ['1', 'Film & Animation'], ['25', 'News & Politics'], ['29', 'Nonprofits & Activism']];
+// the words after # in a caption, used as the first set of YouTube tags
+const hashtagWords = (t) => [...new Set([...String(t || '').matchAll(/#([\p{L}\p{M}\p{N}_]+)/gu)].map((m) => m[1]))].join(', ');
+
 function rowView(r) {
   const c = channel(r.channelId);
   const done = r.status === 'done';
@@ -259,11 +267,20 @@ function rowView(r) {
       el('button', { onclick: () => { moveToFree(r); renderVideos(); } }, 'Use next free day')),
     c.platform === 'youtube' && r.hiTitle != null && el('input', { type: 'text', maxLength: 100, value: r.hiTitle, placeholder: 'Hindi title', disabled: done, oninput: (e) => (r.hiTitle = e.target.value) }),
     c.platform === 'youtube' && r.hiCaption != null && el('textarea', { rows: 3, value: r.hiCaption, placeholder: 'Hindi description', disabled: done, oninput: (e) => (r.hiCaption = e.target.value) }),
+    !done && c.platform === 'youtube' && el('input', { type: 'text', value: r.tags || '', placeholder: 'Tags, separated by commas (filled from your hashtags)', oninput: (e) => (r.tags = e.target.value) }),
     !done && c.platform === 'instagram' && el('input', { type: 'text', value: r.collaborators || '', placeholder: 'Invite collaborators (usernames, up to 3)', oninput: (e) => (r.collaborators = e.target.value) }),
     !done && c.platform === 'instagram' && el('label', { className: 'mute' }, el('input', { type: 'checkbox', checked: !!r.trial, onchange: (e) => (r.trial = e.target.checked) }),
       ' Trial reel: show to non-followers first (account usually needs 200+ followers)'),
     !done && c.platform === 'instagram' && el('label', { className: 'mute' }, el('input', { type: 'checkbox', checked: !!r.story, onchange: (e) => (r.story = e.target.checked) }),
       ' Also share to Story (videos up to 60 seconds)'),
+    !done && c.platform === 'instagram' && el('details', {}, el('summary', { className: 'mute' }, 'More Instagram options'),
+      el('div', { className: 'row' },
+        el('input', { type: 'text', value: r.userTags || '', placeholder: 'Tag people (usernames, separated by commas)', oninput: (e) => (r.userTags = e.target.value) }),
+        el('input', { type: 'text', value: r.locationId || '', inputMode: 'numeric', placeholder: 'Place ID (the number of the place\'s Facebook Page)', oninput: (e) => (r.locationId = e.target.value) }),
+        el('input', { type: 'text', maxLength: 100, value: r.audioName || '', placeholder: 'Name for the original audio (can only be set once)', oninput: (e) => (r.audioName = e.target.value) }),
+        el('label', { className: 'mute' }, el('input', { type: 'checkbox', checked: !!r.aiLabel, onchange: (e) => (r.aiLabel = e.target.checked) }),
+          ' Realistic AI-made or edited video: add Instagram\'s AI label'),
+        el('span', { className: 'mute' }, 'If Instagram refuses any of these, the Reel is still posted without them.'))),
     !done && el('button', { className: 'link', onclick: (e) => rewrite(e.target, r) }, 'Write a different caption'));
 }
 
@@ -293,6 +310,7 @@ async function rewrite(button, r) {
     const [w] = await captions(v, [r.channelId], r.caption);
     r.title = tidy(w.title) || r.title;
     r.caption = tidy(w.caption) || r.caption;
+    if (channel(r.channelId).platform === 'youtube' && !r.tags) r.tags = hashtagWords(r.caption);
     r.message = '';
   } catch (e) { toast(e.message); }
   renderVideos();
@@ -385,7 +403,8 @@ async function plan() {
       v.rows = slots.filter((s) => s.key === v.key).map((s) => {
         const w = written.find((x) => Number(x.id) === s.channelId) || {};
         const hindi = v.hindi && s.platform === 'youtube' ? { hiTitle: tidy(w.hi_title), hiCaption: tidy(w.hi_caption) } : {};
-        return { ...s, title: tidy(w.title) || v.file.name.replace(/\.\w+$/, ''), caption: tidy(w.caption), ...hindi, status: '', message: failed };
+        const caption = tidy(w.caption);
+        return { ...s, title: tidy(w.title) || v.file.name.replace(/\.\w+$/, ''), caption, ...(s.platform === 'youtube' ? { tags: hashtagWords(caption) } : {}), ...hindi, status: '', message: failed };
       });
       renderVideos();
     }
@@ -409,7 +428,7 @@ async function autopilot() {
 async function uploadYouTube(v, r, progress) {
   const { postId, uploadUrl } = await api('youtube/session', {
     channelId: r.channelId, title: r.title, description: r.caption, publishAt: r.publishAt, fileName: v.file.name,
-    size: v.file.size, type: v.file.type, madeForKids: v.madeForKids, synthetic: v.synthetic, paid: v.paid, language: v.lang,
+    size: v.file.size, type: v.file.type, madeForKids: v.madeForKids, synthetic: v.synthetic, paid: v.paid, language: v.lang, tags: r.tags, categoryId: v.category,
     hindi: r.hiTitle ? { title: r.hiTitle, description: r.hiCaption || '' } : null, pairWith: v.pair?.key,
   });
   // the server applies the cover once YouTube has processed the video
@@ -465,7 +484,8 @@ async function scheduleAll() {
           if (v.file.size > 300e6) throw new Error('Reels must be under 300 MB');
           const key = await uploadMedia(v, progress);
           await api('instagram/schedule', { channelId: r.channelId, key, caption: r.caption, publishAt: r.publishAt, fileName: v.file.name, pairWith: v.pair?.key, trial: r.trial,
-            coverMs: v.cover?.ms, collaborators: r.collaborators, story: r.story && (v.meta?.seconds || 0) <= 60 });
+            coverMs: v.cover?.ms, collaborators: r.collaborators, story: r.story && (v.meta?.seconds || 0) <= 60,
+            userTags: r.userTags, locationId: r.locationId, audioName: r.audioName, aiLabel: r.aiLabel || v.synthetic });
         }
         say('done', `Scheduled for ${fmt(r.publishAt)}`);
       } catch (e) { say('error', e.message); }

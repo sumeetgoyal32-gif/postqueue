@@ -61,7 +61,7 @@ PostQueue was built by one person working with Claude (an AI assistant from Anth
 
 Weekly posting plans, caption rules, trial reels and file checks follow [the playbook](docs/PLAYBOOK.md).
 
-Also built in: video covers, Instagram collaborators and Story sharing, YouTube paid-promotion label and Hindi title and description, a check that YouTube really published, failure alerts, and a tracked bio link. A private read-only link lets Claude review your queue and results. What needs extra permissions or stays manual is listed in [the roadmap](docs/ROADMAP.md).
+Also built in: video covers, Instagram collaborators, tagged people, place, audio name and AI label, Story sharing, YouTube tags and category, YouTube paid-promotion label and Hindi title and description, a check that YouTube really published, failure alerts, and a tracked bio link. A private read-only link lets Claude review your queue and results. What needs extra permissions or stays manual is listed in [the roadmap](docs/ROADMAP.md).
 
 ## ✨ Features
 

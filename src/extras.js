@@ -7,12 +7,18 @@ const MIN = 60000;
 const DAY = 86400000;
 
 // created on demand so an existing install needs no database step after updating
+let upgraded = false;
 export async function ensureExtras(env) {
   await env.DB.batch([
     env.DB.prepare(`CREATE TABLE IF NOT EXISTS post_extra (post_id INTEGER PRIMARY KEY, cover_ms INTEGER, thumb_key TEXT,
-      collaborators TEXT, story INTEGER, checked INTEGER, alerted INTEGER)`),
+      collaborators TEXT, story INTEGER, checked INTEGER, alerted INTEGER, ig_opts TEXT)`),
     env.DB.prepare('CREATE TABLE IF NOT EXISTS clicks (channel_id INTEGER NOT NULL, day TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (channel_id, day))'),
   ]);
+  // installs made before extra Instagram options existed: add the column once
+  if (!upgraded) {
+    await env.DB.prepare('ALTER TABLE post_extra ADD COLUMN ig_opts TEXT').run().catch(() => {});
+    upgraded = true;
+  }
 }
 
 export async function setExtra(env, postId, fields) {
@@ -25,6 +31,22 @@ export async function setExtra(env, postId, fields) {
 export const getExtra = async (env, postId) => (await env.DB.prepare('SELECT * FROM post_extra WHERE post_id=?').bind(postId).first()) || {};
 
 export const usernames = (text) => String(text || '').split(/[,\s]+/).map((s) => s.replace(/^@/, '').trim()).filter((s) => /^[\w.]{1,30}$/.test(s)).slice(0, 3);
+
+// usernames to tag, up to `max`
+export const tagNames = (text, max = 10) => String(text || '').split(/[,\s]+/).map((s) => s.replace(/^@/, '').trim()).filter((s) => /^[\w.]{1,30}$/.test(s)).slice(0, max);
+
+// optional Instagram extras, checked here so a typo cannot reach Meta
+export function cleanIgOpts(v) {
+  const o = {};
+  const location = String(v.locationId || '').replace(/\D/g, '');
+  if (location.length >= 5 && location.length <= 20) o.location = location;
+  const tags = tagNames(v.userTags);
+  if (tags.length) o.userTags = tags;
+  const audio = String(v.audioName || '').replace(/[<>]/g, '').trim().slice(0, 100);
+  if (audio) o.audioName = audio;
+  if (v.aiLabel) o.ai = true;
+  return Object.keys(o).length ? o : null;
+}
 
 const rows = async (stmt) => (await stmt.all()).results;
 const channelOf = (env, id) => env.DB.prepare('SELECT * FROM channels WHERE id=?').bind(id).first();

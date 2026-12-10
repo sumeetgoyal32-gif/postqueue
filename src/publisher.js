@@ -45,9 +45,20 @@ async function step(env, post, now) {
       const trial = !!(await env.DB.prepare('SELECT post_id FROM trials WHERE post_id=?').bind(post.id).first());
       await ensureExtras(env);
       const extra = await getExtra(env, post.id);
-      const options = { trial, story: !!extra.story, coverMs: extra.cover_ms, collaborators: extra.collaborators ? JSON.parse(extra.collaborators) : [] };
-      const id = facebook ? await fb.createReel(env, channel, url) : await ig.createReel(env, channel, url, post.caption, options);
-      await set(env, post.id, { status: 'processing', container_id: id, attempts: 0, error: null });
+      const extras = extra.ig_opts ? JSON.parse(extra.ig_opts) : null;
+      const options = { trial, story: !!extra.story, coverMs: extra.cover_ms, collaborators: extra.collaborators ? JSON.parse(extra.collaborators) : [], extras };
+      let id; let warning = null;
+      if (facebook) id = await fb.createReel(env, channel, url);
+      else {
+        try { id = await ig.createReel(env, channel, url, post.caption, options); }
+        catch (e) {
+          // the optional extras (location, tags, audio name, AI label) must never stop a post: send it plain and say why
+          if (!extras || !e.api) throw e;
+          id = await ig.createReel(env, channel, url, post.caption, { ...options, extras: null });
+          warning = `Posted without the extra options, Instagram refused them: ${e.message}`;
+        }
+      }
+      await set(env, post.id, { status: 'processing', container_id: id, attempts: 0, error: warning });
     } catch (e) {
       const attempts = post.attempts + 1;
       await set(env, post.id, { status: attempts >= 5 ? 'failed' : 'scheduled', attempts, error: e.message });

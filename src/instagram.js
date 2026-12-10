@@ -86,6 +86,11 @@ export async function createReel(env, channel, videoUrl, caption, options = {}) 
     if (options.trial) params.trial_params = JSON.stringify({ graduation_strategy: 'SS_PERFORMANCE' });
     if (options.coverMs != null) params.thumb_offset = String(options.coverMs);
     if (options.collaborators?.length) params.collaborators = JSON.stringify(options.collaborators);
+    const x = options.extras;
+    if (x?.location) params.location_id = x.location;
+    if (x?.userTags?.length) params.user_tags = JSON.stringify(x.userTags.map((username) => ({ username })));
+    if (x?.audioName) params.audio_name = x.audioName;
+    if (x?.ai) params.is_ai_generated = 'true';
   }
   const r = await post(env, await tokenOf(env, channel), `${channel.external_id}/media`, params);
   return r.id;

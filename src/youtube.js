@@ -38,6 +38,23 @@ async function accessToken(env, channel) {
   return fresh.access_token;
 }
 
+// YouTube's own category numbers
+export const CATEGORIES = { 1: 'Film & Animation', 2: 'Autos & Vehicles', 10: 'Music', 15: 'Pets & Animals', 17: 'Sports', 19: 'Travel & Events', 20: 'Gaming', 22: 'People & Blogs', 23: 'Comedy', 24: 'Entertainment', 25: 'News & Politics', 26: 'Howto & Style', 27: 'Education', 28: 'Science & Technology', 29: 'Nonprofits & Activism' };
+
+// tags: no angle brackets, 30 characters each, 500 in total (YouTube counts the commas and quotes too)
+export function cleanTags(input) {
+  const list = Array.isArray(input) ? input : String(input || '').split(',');
+  const out = []; let used = 0;
+  for (const raw of list) {
+    const t = String(raw).replace(/[<>#]/g, '').replace(/\s+/g, ' ').trim().slice(0, 30);
+    if (!t || out.some((x) => x.toLowerCase() === t.toLowerCase())) continue;
+    const cost = t.length + (t.includes(' ') ? 2 : 0) + 1;
+    if (used + cost > 480) break;
+    out.push(t); used += cost;
+  }
+  return out;
+}
+
 // Starts a resumable upload. The browser then PUTs the file straight to YouTube.
 export async function startUpload(env, channel, origin, v) {
   const lang = /^[a-z]{2,3}(-[A-Za-z]{2,4})?$/.test(v.language || '') ? v.language : null;
@@ -53,7 +70,7 @@ export async function startUpload(env, channel, origin, v) {
       origin,
     },
     body: JSON.stringify({
-      snippet: { title: v.title, description: v.description, categoryId: '22', ...(lang || hindi ? { defaultLanguage: lang || 'en' } : {}), ...(lang ? { defaultAudioLanguage: lang } : {}) },
+      snippet: { title: v.title, description: v.description, categoryId: CATEGORIES[v.categoryId] ? String(v.categoryId) : '22', ...(cleanTags(v.tags).length ? { tags: cleanTags(v.tags) } : {}), ...(lang || hindi ? { defaultLanguage: lang || 'en' } : {}), ...(lang ? { defaultAudioLanguage: lang } : {}) },
       ...(v.paid ? { paidProductPlacementDetails: { hasPaidProductPlacement: true } } : {}),
       ...(hindi ? { localizations: { hi: hindi } } : {}),
       status: {

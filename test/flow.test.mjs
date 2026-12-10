@@ -43,6 +43,7 @@ function r2() {
 const calls = [];
 let publishFails = null;
 let dmFails = false;
+let refuseExtras = false;
 let videoNow = { status: { uploadStatus: 'processed', privacyStatus: 'public' }, processingDetails: { processingStatus: 'succeeded' } };
 globalThis.fetch = async (input, init = {}) => {
   const url = String(input);
@@ -52,7 +53,10 @@ globalThis.fetch = async (input, init = {}) => {
   if (url.includes('/channels?part=snippet')) return ok({ items: [{ id: 'UC1', snippet: { title: 'Demo Channel' } }] });
   if (url.includes('/upload/youtube/v3/videos')) return ok({}, { location: 'https://upload.example/session' });
   if (url.includes('/me/assigned_instagram_accounts')) return ok({ data: [{ id: '123', username: 'demo_account' }, { id: '456', username: 'other' }] });
-  if (url.endsWith('/123/media')) return ok({ id: 'container1' });
+  if (url.endsWith('/123/media')) {
+    if (refuseExtras && String(init.body).includes('location_id')) return new Response(JSON.stringify({ error: { message: 'Invalid location id' } }), { status: 400 });
+    return ok({ id: 'container1' });
+  }
   if (url.includes('/container1?fields=status_code')) return ok({ status_code: 'FINISHED' });
   if (url.endsWith('/123/media_publish')) {
     if (publishFails === 'timeout') throw new Error('network timeout');
@@ -629,4 +633,56 @@ test('comment to DM: signed webhook, keyword rule, one message per comment, publ
   } finally {
     delete env.META_WEBHOOK_VERIFY_TOKEN; delete env.META_WEBHOOK_APP_SECRET;
   }
+});
+
+test('more Instagram options reach Meta, and a refusal still posts the Reel', async () => {
+  const at = Date.now() + 60 * 24 * HOUR;
+  const key = await queueReel(Date.now() + 59 * 24 * HOUR);
+  await jsonReq('/api/instagram/schedule', { method: 'POST', body: { channelId: 2, key, caption: 'More options', publishAt: at,
+    userTags: '@one.tag, two_tag, bad name!', locationId: 'abc 1234567', audioName: ' My <b>sound</b> ', aiLabel: true } });
+  let before = calls.length;
+  await tick(env, at - 60000);
+  const first = calls.slice(before).filter((c) => c.url.endsWith('/123/media')).map((c) => new URLSearchParams(String(c.init.body))).find((p) => p.get('caption') === 'More options');
+  assert.deepEqual(JSON.parse(first.get('user_tags')), [{ username: 'one.tag' }, { username: 'two_tag' }, { username: 'bad' }]);
+  assert.equal(first.get('location_id'), '1234567');
+  assert.equal(first.get('audio_name'), 'My bsound/b');
+  assert.equal(first.get('is_ai_generated'), 'true');
+
+  // too-short place numbers and blank options are not sent at all
+  const at2 = Date.now() + 61 * 24 * HOUR;
+  const key2 = await queueReel(Date.now() + 60.5 * 24 * HOUR);
+  await jsonReq('/api/instagram/schedule', { method: 'POST', body: { channelId: 2, key: key2, caption: 'Plain', publishAt: at2, locationId: '12', userTags: '  ' } });
+  before = calls.length;
+  await tick(env, at2 - 60000);
+  const plain = calls.slice(before).filter((c) => c.url.endsWith('/123/media')).map((c) => new URLSearchParams(String(c.init.body))).find((p) => p.get('caption') === 'Plain');
+  assert.ok(plain && !plain.has('location_id') && !plain.has('user_tags') && !plain.has('audio_name') && !plain.has('is_ai_generated'));
+
+  // Instagram refuses the place: the Reel goes out without the extras, with the reason kept
+  const at3 = Date.now() + 62 * 24 * HOUR;
+  const key3 = await queueReel(Date.now() + 61.5 * 24 * HOUR);
+  await jsonReq('/api/instagram/schedule', { method: 'POST', body: { channelId: 2, key: key3, caption: 'Refused', publishAt: at3, locationId: '99999999', aiLabel: true } });
+  refuseExtras = true;
+  before = calls.length;
+  await tick(env, at3 - 60000);
+  refuseExtras = false;
+  const tries = calls.slice(before).filter((c) => c.url.endsWith('/123/media')).map((c) => new URLSearchParams(String(c.init.body))).filter((p) => p.get('caption') === 'Refused');
+  assert.equal(tries.length, 2);
+  assert.ok(tries[0].has('location_id') && !tries[1].has('location_id') && !tries[1].has('is_ai_generated'));
+  const row = env.DB.raw.prepare("SELECT status, error FROM posts WHERE caption='Refused'").get();
+  assert.equal(row.status, 'processing');
+  assert.match(row.error, /Posted without the extra options.*Invalid location id/);
+});
+
+test('YouTube tags and category are cleaned and sent', async () => {
+  const at = Date.now() + 9 * HOUR;
+  await jsonReq('/api/youtube/session', { method: 'POST', body: { channelId: 1, title: 'Tagged', description: 'D', publishAt: at, size: 10,
+    tags: ' street food, #Mumbai , <b>chai</b>, street food, ' + 'x'.repeat(60), categoryId: '27' } });
+  let body = JSON.parse(calls.findLast((c) => c.url.includes('/upload/youtube/v3/videos')).init.body);
+  assert.deepEqual(body.snippet.tags, ['street food', 'Mumbai', 'bchai/b', 'x'.repeat(30)]);
+  assert.equal(body.snippet.categoryId, '27');
+  // an unknown category falls back to the default, and no tags means no tags field
+  await jsonReq('/api/youtube/session', { method: 'POST', body: { channelId: 1, title: 'Plain tag', description: 'D', publishAt: at + HOUR, size: 10, categoryId: '999' } });
+  body = JSON.parse(calls.findLast((c) => c.url.includes('/upload/youtube/v3/videos')).init.body);
+  assert.equal(body.snippet.categoryId, '22');
+  assert.ok(!('tags' in body.snippet));
 });
